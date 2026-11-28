@@ -1,21 +1,12 @@
-# Editor configurations
-.vs/
-.idea/
-
-# Environment files
-node_modules/
-out/
-*.d*
-
-# User files
-.env*
-!.env*.template
-
-# Project files
 *.vsix
-
-# Miscellaneous files
 .DS_Store
+.env*
+.playwright-cli/
+.tmp/
 Desktop.ini
 Thumbs.db
+node_modules/
+out/
+
+!.env*.template
 !.gitkeep

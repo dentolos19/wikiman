@@ -1,11 +1,12 @@
 {
   "compilerOptions": {
-    "module": "node16",
-    "target": "es2022",
-    "outDir": "out",
     "lib": ["es2022"],
-    "sourceMap": true,
+    "module": "node16",
+    "outDir": "out",
     "rootDir": "src",
-    "strict": true
+    "sourceMap": true,
+    "strict": true,
+    "target": "es2022",
+    "types": ["node"]
   }
 }

@@ -8,6 +8,7 @@ Wikiman is a Visual Studio Code extension that opens a GitHub repository's wiki 
 - `just install`: Install packages from the frozen lockfile.
 - `just start`: Build the extension and open it in an Extension Development Host with `code`.
 - `just build`: Compile TypeScript to `out/` with `tsc`.
+- `just pack`: Bundle the extension with esbuild and package it as `extension.vsix` with vsce.
 - `just check`: Lint with ESLint, format, and type check.
 
 ## Stack

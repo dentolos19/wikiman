@@ -14,7 +14,7 @@ Wikiman is distributed through the [Visual Studio Marketplace](https://marketpla
 3. Package the extension. The `vscode:prepublish` script bundles `src/extension.ts` into `out/extension.js` with esbuild, and vsce writes `extension.vsix`.
 
    ```sh
-   bun run pack
+   just pack
    ```
 
 4. Optionally, install the package locally to try it.

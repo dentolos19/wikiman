@@ -20,6 +20,12 @@
   "activationEvents": [
     "onStartupFinished"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Wikiman runs Git in the workspace and reads the wiki's repository from its settings."
+    }
+  },
   "contributes": {
     "commands": [
       {

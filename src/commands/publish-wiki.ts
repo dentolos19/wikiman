@@ -1,68 +1,57 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
 import * as vscode from "vscode";
-import type { Environment } from "../extension";
-import { executeShellCommands, executeTerminalCommands, matchRepoFullName } from "../utils";
+import { runGit, runGitTask } from "../git";
+import { getWikiPage, parseWikiRemote, publishChanges } from "../wiki";
+import { getErrorMessage, getWiki, isWikiWorkspace } from "../workspace";
 
-export default async function publishWiki(env: Environment) {
+export default async function publishWiki() {
   // Check if the current workspace is a valid wiki workspace
-  const isWikiWorkspace = env.configuration.get<boolean>("workspace.isWikiWorkspace", false);
-  const repoFullName = env.configuration.get<string>("workspace.repoFullName");
-  if (!isWikiWorkspace) {
+  if (!isWikiWorkspace()) {
     vscode.window.showErrorMessage("Please open a wiki first!");
     return;
   }
-  if (!repoFullName) {
-    vscode.window.showErrorMessage("Invalid wiki workspace!");
+  const wiki = getWiki();
+  if (!wiki) {
     return;
   }
-  const wikiPath = vscode.workspace.workspaceFolders?.[0].uri.fsPath;
-  if (!wikiPath) {
-    vscode.window.showErrorMessage("Unable to find the wiki path!");
-    return;
-  }
-
-  // Check if the wiki is initialized
-  if (!fs.existsSync(path.join(wikiPath, ".git"))) {
+  if (!wiki.initialized) {
     vscode.window.showErrorMessage("Please initialize the wiki first!");
     return;
   }
 
-  // Get remote repo's full name
-  const remoteRepoFullName = await executeShellCommands(`cd ${wikiPath}`, "git remote -v").then(
-    (result) => matchRepoFullName(result),
-    (_) => undefined,
+  // Check if the local origin matches the wiki's remote
+  const remoteName = await runGit(wiki.directory, "remote", "get-url", "--push", "origin").then(
+    parseWikiRemote,
+    () => undefined,
   );
-  if (!remoteRepoFullName) {
+  if (!remoteName) {
     vscode.window.showErrorMessage("Unable to find the remote repo's full name.");
     return;
   }
-
-  // Check if the local origin matches the wiki's remote
-  if (remoteRepoFullName !== repoFullName) {
+  if (remoteName !== wiki.name) {
     vscode.window.showErrorMessage("The git origin does not match the wiki's remote.");
     return;
   }
 
   // Ask user for the mode of commit
-  const orphanCommit = (
-    await vscode.window.showQuickPick([
-      {
-        label: "Push changes as a new commit",
-        description: "Recommended",
-        detail: "Push your changes as a new commit.",
-        iconPath: new vscode.ThemeIcon("git-commit"),
-        data: false,
-      },
-      {
-        label: "Push changes as an orphaned commit",
-        description: "Advanced",
-        detail: "Squash all your changes, including your previous changes, into one commit.",
-        iconPath: new vscode.ThemeIcon("git-pull-request"),
-        data: true,
-      },
-    ])
-  )?.data;
+  const mode = await vscode.window.showQuickPick([
+    {
+      label: "Push changes as a new commit",
+      description: "Recommended",
+      detail: "Push your changes as a new commit.",
+      iconPath: new vscode.ThemeIcon("git-commit"),
+      data: false,
+    },
+    {
+      label: "Push changes as an orphaned commit",
+      description: "Advanced",
+      detail: "Squash all your changes, including your previous changes, into one commit.",
+      iconPath: new vscode.ThemeIcon("git-pull-request"),
+      data: true,
+    },
+  ]);
+  if (!mode) {
+    return;
+  }
 
   // Ask user to input a commit message
   const commitMessage = await vscode.window.showInputBox({
@@ -74,29 +63,22 @@ export default async function publishWiki(env: Environment) {
   }
 
   // Push the changes to the wiki
-  const escapedWikiPath = wikiPath.replaceAll('"', '\\"');
-  const escapedCommitMessage = commitMessage.replaceAll('"', '\\"');
-  executeTerminalCommands(`cd "${escapedWikiPath}"`);
-  if (orphanCommit) {
-    // Push changes as an orphaned commit
-    executeTerminalCommands(
-      "git checkout --orphan wiki",
-      "git add .",
-      `git commit -m "${escapedCommitMessage}"`,
-      "git branch -D master",
-      // `git push origin -D master`,
-      "git branch -m master",
-      "git push -f origin master",
-    );
-  } else {
-    // Push changes as a new commit
-    executeTerminalCommands("git add .", `git commit -m "${escapedCommitMessage}"`, "git push origin master");
+  try {
+    await vscode.workspace.saveAll();
+    await publishChanges({
+      directory: wiki.directory,
+      git: (...args) => runGit(wiki.directory, ...args),
+      gitTask: (...args) => runGitTask(wiki.directory, ...args),
+      message: commitMessage,
+      orphan: mode.data,
+    });
+  } catch (error) {
+    vscode.window.showErrorMessage(`Unable to publish the wiki! ${getErrorMessage(error)}`);
+    return;
   }
 
-  vscode.window.showInformationMessage("Wiki published!", "Open Wiki").then((result) => {
-    if (!result) {
-      return;
-    }
-    vscode.env.openExternal(vscode.Uri.parse(`https://github.com/${repoFullName.replace(".wiki", "")}/wiki`));
-  });
+  const answer = await vscode.window.showInformationMessage("Wiki published!", "Open Wiki");
+  if (answer) {
+    await vscode.env.openExternal(vscode.Uri.parse(getWikiPage(wiki.name)));
+  }
 }

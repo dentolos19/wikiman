@@ -1,21 +1,27 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import type { Environment } from "../extension";
-import github from "../github";
+import { getWikiRepos } from "../github";
+import { getErrorMessage } from "../workspace";
 
-export default async function openWiki(env: Environment) {
+export default async function openWiki(wikiStorePath: string) {
   // Get user's github session
-  const session = await vscode.authentication.getSession("github", ["repo"], {
-    createIfNone: true,
-  });
+  let session: vscode.AuthenticationSession;
+  try {
+    session = await vscode.authentication.getSession("github", ["repo"], { createIfNone: true });
+  } catch {
+    vscode.window.showErrorMessage("Please sign in to GitHub to open a wiki!");
+    return;
+  }
 
   // Get user's repos via session
-  github.updateToken(session?.accessToken);
-  let repos = await github.getUserRepos();
-  repos = repos.filter((repo) => {
-    return repo.has_wiki && !repo.archived;
-  });
+  let repos: Awaited<ReturnType<typeof getWikiRepos>>;
+  try {
+    repos = await getWikiRepos(session.accessToken);
+  } catch (error) {
+    vscode.window.showErrorMessage(`Unable to load your repositories from GitHub! ${getErrorMessage(error)}`);
+    return;
+  }
   if (repos.length === 0) {
     vscode.window.showInformationMessage("No editable wiki repositories were found.");
     return;
@@ -27,7 +33,7 @@ export default async function openWiki(env: Environment) {
       repos.map((repo) => {
         return {
           label: repo.full_name,
-          detail: repo.description,
+          detail: repo.description ?? undefined,
           iconPath: new vscode.ThemeIcon("github"),
           data: repo,
         };
@@ -41,47 +47,54 @@ export default async function openWiki(env: Environment) {
     return;
   }
 
-  const wikiBasePath = path.join(env.wikiStorePath, repo.full_name);
+  const wikiBasePath = path.join(wikiStorePath, repo.full_name);
   const wikiSourcePath = path.join(wikiBasePath, "wiki");
   const wikiWorkspacePath = path.join(wikiBasePath, "wiki.code-workspace");
 
   // Check if the wiki workspace already exists for that repo
   if (fs.existsSync(wikiWorkspacePath)) {
-    const newWorkspace = await vscode.window.showInformationMessage(
-      "Wiki workspace already exists. Open a new workspace?",
-      "Yes",
-      "No",
+    const answer = await vscode.window.showInformationMessage(
+      "This wiki already has a workspace.",
+      { detail: "Replacing it deletes the changes that you have not published.", modal: true },
+      "Open Existing",
+      "Replace",
     );
-    if (newWorkspace !== "Yes") {
-      // Opens the existing wiki workspace
-      vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(wikiWorkspacePath));
+    if (!answer) {
       return;
     }
-    // Deletes the existing wiki workspace
-    fs.rmSync(wikiBasePath, { recursive: true });
+    if (answer === "Open Existing") {
+      await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(wikiWorkspacePath));
+      return;
+    }
   }
 
   // Create a wiki workspace for that repo
-  fs.mkdirSync(wikiSourcePath, { recursive: true });
-  fs.writeFileSync(
-    wikiWorkspacePath,
-    JSON.stringify({
-      folders: [
-        {
-          name: "Wiki",
-          path: "./wiki",
+  try {
+    await fs.promises.rm(wikiBasePath, { force: true, recursive: true });
+    await fs.promises.mkdir(wikiSourcePath, { recursive: true });
+    await fs.promises.writeFile(
+      wikiWorkspacePath,
+      JSON.stringify({
+        folders: [
+          {
+            name: "Wiki",
+            path: "./wiki",
+          },
+        ],
+        settings: {
+          "wikiman.workspace.isWikiWorkspace": true,
+          "wikiman.workspace.repoFullName": `${repo.full_name}.wiki`,
         },
-      ],
-      settings: {
-        "wikiman.workspace.isWikiWorkspace": true,
-        "wikiman.workspace.repoFullName": `${repo.full_name}.wiki`,
-      },
-      extensions: {
-        recommendations: ["DavidAnson.vscode-markdownlint", "bierner.markdown-preview-github-styles"],
-      },
-    }),
-  );
+        extensions: {
+          recommendations: ["DavidAnson.vscode-markdownlint", "bierner.markdown-preview-github-styles"],
+        },
+      }),
+    );
+  } catch {
+    vscode.window.showErrorMessage("Unable to create the wiki workspace! Try to close it if it is open.");
+    return;
+  }
 
   // Open wiki workspace
-  vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(wikiWorkspacePath));
+  await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(wikiWorkspacePath));
 }

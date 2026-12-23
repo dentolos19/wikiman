@@ -10,10 +10,10 @@ Developers who maintain wikis for their own GitHub repositories and prefer to wr
 
 ## Core Features
 
-- **Open Wiki** (`wikiman.openWiki`): Signs in with VS Code's GitHub authentication using the `repo` scope, lists the user's repositories that have a wiki and are not archived, and opens the chosen one. It creates a `.code-workspace` file in the extension's global storage, or reopens or replaces an existing one, and recommends markdownlint and GitHub-styled Markdown preview.
-- **Wiki Initialization**: When a wiki workspace opens for the first time, the extension clones the wiki repository into it through the integrated terminal.
-- **Publish Wiki** (`wikiman.publishWiki`): Checks that the workspace's Git remote matches the wiki, asks for a commit mode and message, and pushes to `master`. The new commit mode adds a commit; the orphaned commit mode squashes the whole history into one commit and force-pushes.
-- **Clean Cache** (`wikiman.cleanCache`): Deletes every stored wiki workspace.
+- **Open Wiki** (`wikiman.openWiki`): Signs in with VS Code's GitHub authentication using the `repo` scope, lists the user's repositories that have a wiki and are not archived, and opens the chosen one. It creates a `.code-workspace` file in the extension's global storage, or asks whether to reopen or replace an existing one, and recommends markdownlint and GitHub-styled Markdown preview.
+- **Wiki Initialization**: When a wiki workspace opens for the first time, the extension clones the wiki repository into it in the integrated terminal. The workspace must be trusted, and the repository name in its settings must be a valid GitHub wiki name.
+- **Publish Wiki** (`wikiman.publishWiki`): Checks that the workspace's `origin` remote matches the wiki, asks for a commit mode and message, saves open files, and pushes to `master`. It stops at the first Git command that fails. The new commit mode adds a commit; the orphaned commit mode squashes the whole history into one commit and force-pushes.
+- **Clean Cache** (`wikiman.cleanCache`): Deletes every stored wiki workspace, after a confirmation.
 
 ## Scope
 

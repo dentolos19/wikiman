@@ -4,35 +4,18 @@ import cleanCache from "./commands/clean-cache";
 import initializeWiki from "./commands/initialize-wiki";
 import openWiki from "./commands/open-wiki";
 import publishWiki from "./commands/publish-wiki";
-
-export type Environment = {
-  configuration: vscode.WorkspaceConfiguration;
-  tempStorePath: string;
-  wikiStorePath: string;
-};
+import { isWikiWorkspace } from "./workspace";
 
 export function activate(context: vscode.ExtensionContext) {
-  // Initialize environment
-  const globalStorePath = context.globalStorageUri.fsPath;
-  const env: Environment = {
-    configuration: vscode.workspace.getConfiguration("wikiman"),
-    tempStorePath: path.join(globalStorePath, "temp"),
-    wikiStorePath: path.join(globalStorePath, "wikis"),
-  };
+  const wikiStorePath = path.join(context.globalStorageUri.fsPath, "wikis");
 
-  // Initialize commands
-  for (const command of [
-    vscode.commands.registerCommand("wikiman.openWiki", () => openWiki(env)),
-    vscode.commands.registerCommand("wikiman.publishWiki", () => publishWiki(env)),
-    vscode.commands.registerCommand("wikiman.cleanCache", () => cleanCache(env)),
-  ]) {
-    context.subscriptions.push(command);
-  }
+  context.subscriptions.push(
+    vscode.commands.registerCommand("wikiman.openWiki", () => openWiki(wikiStorePath)),
+    vscode.commands.registerCommand("wikiman.publishWiki", publishWiki),
+    vscode.commands.registerCommand("wikiman.cleanCache", () => cleanCache(wikiStorePath)),
+  );
 
-  // Check if the current workspace is a wiki workspace
-  if (env.configuration.get<boolean>("workspace.isWikiWorkspace")) {
-    initializeWiki(env);
+  if (isWikiWorkspace()) {
+    void initializeWiki();
   }
 }
-
-export function deactivate() {}

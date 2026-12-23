@@ -1,41 +1,15 @@
 import { Octokit } from "octokit";
 
-class GitHub {
-  octokit: Octokit;
-
-  constructor() {
-    this.octokit = new Octokit();
-  }
-
-  updateToken(accessToken?: string) {
-    if (accessToken) {
-      this.octokit = new Octokit({
-        auth: accessToken,
-      });
-    } else {
-      this.octokit = new Octokit();
-    }
-  }
-
-  async getUserRepos() {
-    const user = await this.octokit.request("GET /user/repos", {
-      headers: {
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-    });
-    return user.data as {
-      name: string;
-      full_name: string;
-      private: boolean;
-      html_url: string;
-      description: string;
-      fork: boolean;
-      has_wiki: boolean;
-      archived: boolean;
-    }[];
-  }
+export async function getWikiRepos(accessToken: string) {
+  const octokit = new Octokit({ auth: accessToken });
+  const repos = await octokit.paginate(octokit.rest.repos.listForAuthenticatedUser, {
+    headers: {
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+    per_page: 100,
+    request: {
+      signal: AbortSignal.timeout(60_000),
+    },
+  });
+  return repos.filter((repo) => repo.has_wiki && !repo.archived);
 }
-
-const github = new GitHub();
-
-export default github;

@@ -34,7 +34,7 @@ const errorPatterns: [GitErrorKind, RegExp][] = [
   ["notFound", /repository .*not found|does not appear to be a git repository|error: 404/i],
   [
     "auth",
-    /authentication failed|could not read (?:username|password)|permission (?:to .* )?denied|error: 40[13]|SAML/i,
+    /authentication failed|could not read (?:username|password)|permission to .* denied|permission denied \(|error: 40[13]|SAML/i,
   ],
   [
     "offline",

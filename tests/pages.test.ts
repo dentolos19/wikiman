@@ -44,6 +44,15 @@ test("finds wiki links, but not in code", () => {
   expect(links.map(({ end, start }) => text.slice(start, end))).toEqual(["Home", "Getting Started#Setup"]);
 });
 
+test("skips indented code blocks, and long runs of backticks quickly", () => {
+  expect(findWikiLinks("- step\n\n  ```md\n  [[Example]]\n  ```\n\n[[Real]]").map(({ target }) => target)).toEqual([
+    "Real",
+  ]);
+  const start = performance.now();
+  findWikiLinks("`".repeat(200_000));
+  expect(performance.now() - start).toBeLessThan(2000);
+});
+
 test("finds pages the way GitHub does", () => {
   const files = ["Home.md", "guides/Getting-Started.md", "map.png"];
   for (const target of ["getting started", "Getting-Started", "Getting%20Started#top", "Getting-Started.md"]) {

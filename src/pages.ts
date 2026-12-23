@@ -10,7 +10,9 @@ const specialPages: Record<string, string> = { _footer: "Footer", _header: "Head
 
 const wikiLinkPattern = /\[\[([^[\]\n|]+)(?:\|([^[\]\n|]+))?\]\]/g;
 const markdownLinkPattern = /(\]\()([^()\s]+)(?=[)\s])/g;
-const codePattern = /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1[`~]*[ \t]*$|$(?![\s\S]))|(`+)(?!`)[^\n]*?[^`\n]\2(?!`)/gm;
+// Fences can be indented, as in lists. Runs of backticks are only tried whole, or long ones take forever.
+const codePattern =
+  /^[ \t]*(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n[\s\S]*?(?:^[ \t]*\1[`~]*[ \t]*$|$(?![\s\S]))|(?<!`)(`+)(?!`)[^\n]*?[^`\n]\2(?!`)/gm;
 
 export function isPage(file: string) {
   return pageExtensions.has(path.extname(file).toLowerCase());

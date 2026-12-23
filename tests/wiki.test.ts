@@ -67,6 +67,7 @@ test("recognizes why Git failed", () => {
     auth: [
       "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
       "remote: Permission to user/repo.wiki.git denied to sam.\nfatal: unable to access 'x': The requested URL returned error: 403",
+      "git@github.com: Permission denied (publickey).",
     ],
     blocked: ["error: Your local changes to the following files would be overwritten by merge:\n\tHome.md"],
     notFound: ["remote: Repository not found.\nfatal: repository 'https://github.com/a/b.wiki.git/' not found"],
@@ -78,7 +79,7 @@ test("recognizes why Git failed", () => {
       " ! [rejected]        HEAD -> master (fetch first)",
       " ! [remote rejected] HEAD -> master (pre-receive)",
     ],
-    unknown: ["fatal: not a git repository"],
+    unknown: ["fatal: not a git repository", "error: unable to unlink old 'Home.md': Permission denied"],
   };
   for (const [kind, messages] of Object.entries(outputs)) {
     for (const message of messages) {

@@ -1,30 +1,193 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { isWikiName } from "./wiki";
+import { GitError, type GitOptions, runGit } from "./git";
+import { getSession } from "./github";
+import {
+  type Change,
+  getConflicts,
+  getStatus,
+  hasWikiRemote,
+  protectOldWiki,
+  pullChanges,
+  type RunGit,
+  type WikiStatus,
+} from "./wiki";
 
-export function isWikiWorkspace() {
-  return vscode.workspace.getConfiguration("wikiman").get("workspace.isWikiWorkspace") === true;
+/** Finds Git the way VS Code does, so its `git.path` setting applies. */
+async function getGitPath() {
+  try {
+    const extension = vscode.extensions.getExtension("vscode.git");
+    if (extension) {
+      const { getAPI } = extension.isActive ? extension.exports : await extension.activate();
+      return getAPI(1).git.path as string;
+    }
+  } catch {
+    // The user can turn Git support off.
+  }
+  // Restricted Mode has no Git extension, so ignore what the workspace says and read the user's setting.
+  const setting = vscode.workspace.getConfiguration("git").inspect<string | string[]>("path")?.globalValue;
+  return [setting].flat().find(Boolean) ?? "git";
 }
 
-export function getWiki() {
-  const name = vscode.workspace.getConfiguration("wikiman").get("workspace.repoFullName");
-  if (!isWikiName(name)) {
-    vscode.window.showErrorMessage("Invalid wiki workspace!");
-    return;
+/** Runs work that reaches GitHub with the user's VS Code account, or with their own Git setup if that is refused. */
+export async function useAccount<T>(log: vscode.LogOutputChannel, work: (options: GitOptions) => Promise<T>) {
+  const session = await getSession();
+  const options: GitOptions = { log: (line) => log.info(line), path: await getGitPath() };
+  const email = await runGit(["config", "--get", "user.email"], options).catch(() => "");
+  if (session && !email.trim()) {
+    const { id, label } = session.account;
+    options.identity = { email: `${id}+${label}@users.noreply.github.com`, name: label };
   }
-  const directory = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  if (!directory) {
-    vscode.window.showErrorMessage("Unable to find the wiki path!");
-    return;
+  try {
+    return await work({ ...options, token: session?.accessToken });
+  } catch (error) {
+    if (!session || !(error instanceof GitError) || error.kind !== "auth") {
+      throw error;
+    }
+    return work(options).catch(() => Promise.reject(error));
   }
-  return {
-    directory,
-    initialized: fs.existsSync(path.join(directory, ".git")),
-    name,
-  };
 }
 
-export function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+/** The wiki that is open in this window. */
+export class OpenWiki implements vscode.Disposable {
+  /** Conflicts that still need a decision. */
+  conflicts: Change[] = [];
+  isOffline = false;
+  /** What is going on, such as `Publishing`. Empty when nothing is. */
+  progress = "";
+  status?: WikiStatus;
+
+  private readonly changed = new vscode.EventEmitter<void>();
+  readonly onDidChange = this.changed.event;
+  private readonly disposables: vscode.Disposable[] = [this.changed];
+  private refreshing?: Promise<void>;
+  private timer?: NodeJS.Timeout;
+
+  constructor(
+    readonly name: string,
+    readonly directory: string,
+    private readonly log: vscode.LogOutputChannel,
+  ) {
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(directory, "**/*"));
+    const refreshSoon = (uri?: vscode.Uri) => {
+      if (uri && path.relative(directory, uri.fsPath).split(path.sep)[0] === ".git") {
+        return;
+      }
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => void this.refresh(), 200);
+    };
+    this.disposables.push(
+      watcher,
+      watcher.onDidChange(refreshSoon),
+      watcher.onDidCreate(refreshSoon),
+      watcher.onDidDelete(refreshSoon),
+      // Git may have been used outside of the wiki's views.
+      vscode.window.onDidChangeWindowState(({ focused }) => focused && refreshSoon()),
+    );
+  }
+
+  get isBusy() {
+    return this.progress !== "";
+  }
+
+  get isDownloaded() {
+    return fs.existsSync(path.join(this.directory, ".git"));
+  }
+
+  /** How many changes publishing would send, or at least one when only commits are left. */
+  get pending() {
+    return this.status?.changes.length || (this.status?.ahead ? 1 : 0);
+  }
+
+  getUri(file: string) {
+    return vscode.Uri.file(path.join(this.directory, file));
+  }
+
+  /** Runs Git for local work, which needs no account. */
+  readonly git: RunGit = async (args, options) =>
+    runGit(args, {
+      directory: this.directory,
+      log: (line) => this.log.info(line),
+      path: await getGitPath(),
+      ...options,
+    });
+
+  async refresh() {
+    // Changes during a refresh need another one, so wait for it instead of joining it.
+    await this.refreshing;
+    this.refreshing ??= this.update().finally(() => {
+      this.refreshing = undefined;
+    });
+    return this.refreshing;
+  }
+
+  private async update() {
+    try {
+      this.status = this.isDownloaded ? await getStatus(this.git) : undefined;
+      this.conflicts = this.status?.merging ? await getConflicts(this.directory, this.status) : [];
+    } catch (error) {
+      this.log.error(error instanceof Error ? error : String(error));
+    }
+    this.changed.fire();
+  }
+
+  /** Runs one action at a time, shows its progress in the view, and refreshes afterwards. */
+  async run<T>(progress: string, work: () => Promise<T>): Promise<T | undefined> {
+    if (this.isBusy) {
+      return;
+    }
+    this.progress = progress;
+    this.changed.fire();
+    try {
+      return await vscode.window.withProgress({ location: { viewId: "wikiman.pages" } }, work);
+    } finally {
+      this.progress = "";
+      await this.refresh();
+    }
+  }
+
+  /** Runs work that reaches GitHub, after checking that it goes to the right wiki. */
+  async reach<T>(work: (git: RunGit) => Promise<T>) {
+    if (!(await hasWikiRemote(this.git, this.name))) {
+      throw new GitError("unknown", `error: The Git remote "origin" isn't the wiki of ${this.name}.`);
+    }
+    try {
+      const result = await useAccount(this.log, (options) =>
+        work((args, extra) => runGit(args, { directory: this.directory, ...options, ...extra })),
+      );
+      this.isOffline = false;
+      return result;
+    } catch (error) {
+      this.isOffline = error instanceof GitError && error.kind === "offline";
+      throw error;
+    }
+  }
+
+  download<T>(work: (options: GitOptions) => Promise<T>) {
+    return useAccount(this.log, work);
+  }
+
+  /** Brings in newer pages when the wiki opens. Problems only show up in the view. */
+  async start() {
+    await this.refresh();
+    if (!this.isDownloaded) {
+      return;
+    }
+    await this.run("Getting Changes", async () => {
+      try {
+        await protectOldWiki(this.directory, this.git);
+        if (vscode.workspace.getConfiguration("wikiman").get("getChangesOnOpen", true)) {
+          await this.reach(pullChanges);
+        }
+      } catch (error) {
+        this.log.warn(error instanceof Error ? error.message : String(error));
+      }
+    });
+  }
+
+  dispose() {
+    clearTimeout(this.timer);
+    vscode.Disposable.from(...this.disposables).dispose();
+  }
 }

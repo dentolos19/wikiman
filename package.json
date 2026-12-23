@@ -2,7 +2,7 @@
   "name": "wikiman",
   "displayName": "Wikiman",
   "publisher": "dentolos19",
-  "description": "An easy way to quickly edit wikis locally inside your editor!",
+  "description": "Edit GitHub wikis in your editor: open one, change its pages, and publish.",
   "version": "2.0.0",
   "icon": "public/icon.png",
   "main": "./out/extension.js",
@@ -21,43 +21,438 @@
   ],
   "capabilities": {
     "untrustedWorkspaces": {
-      "supported": false,
-      "description": "Wikiman runs Git in the workspace and reads the wiki's repository from its settings."
-    }
+      "supported": true
+    },
+    "virtualWorkspaces": true
   },
   "contributes": {
+    "colors": [
+      {
+        "id": "wikiman.editedForeground",
+        "description": "Edited wiki pages, where the Git extension's color is not available.",
+        "defaults": {
+          "dark": "#e2c08d",
+          "light": "#895503",
+          "highContrast": "#e2c08d",
+          "highContrastLight": "#895503"
+        }
+      },
+      {
+        "id": "wikiman.newForeground",
+        "description": "New and renamed wiki pages, where the Git extension's color is not available.",
+        "defaults": {
+          "dark": "#73c991",
+          "light": "#007100",
+          "highContrast": "#73c991",
+          "highContrastLight": "#007100"
+        }
+      },
+      {
+        "id": "wikiman.removedForeground",
+        "description": "Deleted wiki pages and conflicts, where the Git extension's color is not available.",
+        "defaults": {
+          "dark": "#e4676b",
+          "light": "#ad0707",
+          "highContrast": "#e4676b",
+          "highContrastLight": "#ad0707"
+        }
+      }
+    ],
     "commands": [
       {
         "command": "wikiman.openWiki",
         "category": "Wikiman",
-        "title": "Open Wiki"
+        "title": "Open Wiki",
+        "icon": "$(folder-opened)"
       },
       {
         "command": "wikiman.publishWiki",
         "category": "Wikiman",
-        "title": "Publish Wiki"
+        "title": "Publish Wiki",
+        "icon": "$(cloud-upload)",
+        "enablement": "!wikiman.isBusy"
+      },
+      {
+        "command": "wikiman.publishWikiAsSingleCommit",
+        "category": "Wikiman",
+        "title": "Publish as a Single Commit...",
+        "enablement": "!wikiman.isBusy && !wikiman.isMerging"
+      },
+      {
+        "command": "wikiman.getLatestChanges",
+        "category": "Wikiman",
+        "title": "Get Latest Changes",
+        "icon": "$(sync)",
+        "enablement": "!wikiman.isBusy"
+      },
+      {
+        "command": "wikiman.cancelMerge",
+        "category": "Wikiman",
+        "title": "Cancel Merge",
+        "icon": "$(discard)",
+        "enablement": "!wikiman.isBusy"
+      },
+      {
+        "command": "wikiman.newPage",
+        "category": "Wikiman",
+        "title": "New Page...",
+        "icon": "$(add)"
+      },
+      {
+        "command": "wikiman.renamePage",
+        "category": "Wikiman",
+        "title": "Rename...",
+        "enablement": "!wikiman.isBusy"
+      },
+      {
+        "command": "wikiman.deletePage",
+        "category": "Wikiman",
+        "title": "Delete",
+        "enablement": "!wikiman.isBusy"
+      },
+      {
+        "command": "wikiman.discardPage",
+        "category": "Wikiman",
+        "title": "Discard Changes",
+        "icon": "$(discard)",
+        "enablement": "!wikiman.isBusy"
+      },
+      {
+        "command": "wikiman.comparePage",
+        "category": "Wikiman",
+        "title": "Compare with GitHub",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "wikiman.openPage",
+        "category": "Wikiman",
+        "title": "Open Page"
+      },
+      {
+        "command": "wikiman.openPageOnGitHub",
+        "category": "Wikiman",
+        "title": "Open on GitHub"
+      },
+      {
+        "command": "wikiman.openWikiOnGitHub",
+        "category": "Wikiman",
+        "title": "Open Wiki on GitHub"
+      },
+      {
+        "command": "wikiman.downloadWiki",
+        "category": "Wikiman",
+        "title": "Download Wiki",
+        "icon": "$(cloud-download)",
+        "enablement": "!wikiman.isBusy"
+      },
+      {
+        "command": "wikiman.openStoredWiki",
+        "category": "Wikiman",
+        "title": "Open"
+      },
+      {
+        "command": "wikiman.openStoredWikiInNewWindow",
+        "category": "Wikiman",
+        "title": "Open in New Window",
+        "icon": "$(empty-window)"
+      },
+      {
+        "command": "wikiman.openStoredWikiOnGitHub",
+        "category": "Wikiman",
+        "title": "Open on GitHub"
+      },
+      {
+        "command": "wikiman.downloadWikiAgain",
+        "category": "Wikiman",
+        "title": "Download Again..."
+      },
+      {
+        "command": "wikiman.removeWiki",
+        "category": "Wikiman",
+        "title": "Remove from This Computer..."
       },
       {
         "command": "wikiman.cleanCache",
         "category": "Wikiman",
-        "title": "Clean Cache"
+        "title": "Remove All Wikis from This Computer..."
+      },
+      {
+        "command": "wikiman.refreshWikis",
+        "category": "Wikiman",
+        "title": "Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "wikiman.showLog",
+        "category": "Wikiman",
+        "title": "Show Log"
       }
     ],
     "configuration": {
       "title": "Wikiman",
       "properties": {
-        "wikiman.workspace.isWikiWorkspace": {
+        "wikiman.getChangesOnOpen": {
           "type": "boolean",
-          "default": false,
-          "description": "Whether the current workspace is a wiki workspace. Do not set manually!"
-        },
-        "wikiman.workspace.repoFullName": {
-          "type": "string",
-          "default": "",
-          "description": "The GitHub repository that the wiki belongs to. Do not set manually!"
+          "default": true,
+          "description": "Get the latest changes from GitHub when a wiki opens. Pages that you edited stay as they are."
         }
       }
-    }
+    },
+    "keybindings": [
+      {
+        "command": "wikiman.renamePage",
+        "key": "f2",
+        "when": "focusedView == wikiman.pages && !inputFocus"
+      },
+      {
+        "command": "wikiman.deletePage",
+        "key": "delete",
+        "mac": "cmd+backspace",
+        "when": "focusedView == wikiman.pages && !inputFocus"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "wikiman.publishWiki",
+          "when": "wikiman.isOpen && wikiman.isDownloaded"
+        },
+        {
+          "command": "wikiman.publishWikiAsSingleCommit",
+          "when": "wikiman.isOpen && wikiman.isDownloaded"
+        },
+        {
+          "command": "wikiman.getLatestChanges",
+          "when": "wikiman.isOpen && wikiman.isDownloaded"
+        },
+        {
+          "command": "wikiman.newPage",
+          "when": "wikiman.isOpen && wikiman.isDownloaded"
+        },
+        {
+          "command": "wikiman.cancelMerge",
+          "when": "wikiman.isMerging"
+        },
+        {
+          "command": "wikiman.openWikiOnGitHub",
+          "when": "wikiman.isOpen"
+        },
+        {
+          "command": "wikiman.downloadWiki",
+          "when": "wikiman.isOpen && !wikiman.isDownloaded"
+        },
+        {
+          "command": "wikiman.renamePage",
+          "when": "false"
+        },
+        {
+          "command": "wikiman.deletePage",
+          "when": "false"
+        },
+        {
+          "command": "wikiman.discardPage",
+          "when": "false"
+        },
+        {
+          "command": "wikiman.comparePage",
+          "when": "false"
+        },
+        {
+          "command": "wikiman.openPage",
+          "when": "false"
+        },
+        {
+          "command": "wikiman.openPageOnGitHub",
+          "when": "false"
+        },
+        {
+          "command": "wikiman.openStoredWiki",
+          "when": "false"
+        },
+        {
+          "command": "wikiman.openStoredWikiInNewWindow",
+          "when": "false"
+        },
+        {
+          "command": "wikiman.openStoredWikiOnGitHub",
+          "when": "false"
+        },
+        {
+          "command": "wikiman.downloadWikiAgain",
+          "when": "false"
+        },
+        {
+          "command": "wikiman.removeWiki",
+          "when": "false"
+        },
+        {
+          "command": "wikiman.refreshWikis",
+          "when": "false"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "wikiman.comparePage",
+          "when": "view == wikiman.pages && viewItem =~ /\\.(modified|renamed|resolved)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "wikiman.discardPage",
+          "when": "view == wikiman.pages && viewItem =~ /\\.(modified|deleted)$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "wikiman.comparePage",
+          "when": "view == wikiman.pages && viewItem =~ /\\.(modified|renamed|resolved)$/",
+          "group": "1_change@1"
+        },
+        {
+          "command": "wikiman.discardPage",
+          "when": "view == wikiman.pages && viewItem =~ /\\.(modified|deleted)$/",
+          "group": "1_change@2"
+        },
+        {
+          "command": "wikiman.openPageOnGitHub",
+          "when": "view == wikiman.pages && viewItem =~ /^(home|page|special)\\.(modified|published|conflict|resolved)$/",
+          "group": "2_open@1"
+        },
+        {
+          "command": "wikiman.renamePage",
+          "when": "view == wikiman.pages && viewItem =~ /^page\\.(modified|new|published|renamed)$/",
+          "group": "3_edit@1"
+        },
+        {
+          "command": "wikiman.deletePage",
+          "when": "view == wikiman.pages && viewItem =~ /^(page|special|file)\\.(modified|new|published|renamed)$/",
+          "group": "3_edit@2"
+        },
+        {
+          "command": "wikiman.openStoredWikiInNewWindow",
+          "when": "view == wikiman.wikis && viewItem == wiki",
+          "group": "inline@1"
+        },
+        {
+          "command": "wikiman.openStoredWiki",
+          "when": "view == wikiman.wikis && viewItem == wiki",
+          "group": "1_open@1"
+        },
+        {
+          "command": "wikiman.openStoredWikiInNewWindow",
+          "when": "view == wikiman.wikis && viewItem == wiki",
+          "group": "1_open@2"
+        },
+        {
+          "command": "wikiman.openStoredWikiOnGitHub",
+          "when": "view == wikiman.wikis",
+          "group": "1_open@3"
+        },
+        {
+          "command": "wikiman.downloadWikiAgain",
+          "when": "view == wikiman.wikis && viewItem == wiki",
+          "group": "2_remove@1"
+        },
+        {
+          "command": "wikiman.removeWiki",
+          "when": "view == wikiman.wikis",
+          "group": "2_remove@2"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "wikiman.newPage",
+          "when": "view == wikiman.pages && wikiman.isDownloaded",
+          "group": "navigation@1"
+        },
+        {
+          "command": "wikiman.getLatestChanges",
+          "when": "view == wikiman.pages && wikiman.isDownloaded",
+          "group": "navigation@2"
+        },
+        {
+          "command": "wikiman.publishWiki",
+          "when": "view == wikiman.pages && wikiman.isDownloaded",
+          "group": "navigation@3"
+        },
+        {
+          "command": "wikiman.cancelMerge",
+          "when": "view == wikiman.pages && wikiman.isMerging",
+          "group": "1_merge@1"
+        },
+        {
+          "command": "wikiman.publishWikiAsSingleCommit",
+          "when": "view == wikiman.pages && wikiman.isDownloaded",
+          "group": "2_publish@1"
+        },
+        {
+          "command": "wikiman.openWikiOnGitHub",
+          "when": "view == wikiman.pages",
+          "group": "3_open@1"
+        },
+        {
+          "command": "wikiman.showLog",
+          "when": "view == wikiman.pages",
+          "group": "4_log@1"
+        },
+        {
+          "command": "wikiman.openWiki",
+          "when": "view == wikiman.wikis",
+          "group": "navigation@1"
+        },
+        {
+          "command": "wikiman.refreshWikis",
+          "when": "view == wikiman.wikis",
+          "group": "navigation@2"
+        },
+        {
+          "command": "wikiman.cleanCache",
+          "when": "view == wikiman.wikis",
+          "group": "1_remove@1"
+        }
+      ]
+    },
+    "views": {
+      "wikiman": [
+        {
+          "id": "wikiman.pages",
+          "name": "Pages",
+          "icon": "public/view.svg",
+          "contextualTitle": "Wikiman",
+          "when": "wikiman.isOpen"
+        },
+        {
+          "id": "wikiman.wikis",
+          "name": "Wikis",
+          "icon": "public/view.svg",
+          "contextualTitle": "Wikiman",
+          "visibility": "collapsed"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "wikiman",
+          "title": "Wikiman",
+          "icon": "public/view.svg"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "wikiman.wikis",
+        "contents": "Choose a GitHub repository to edit its wiki here. Its pages are downloaded to this computer, and nothing changes on GitHub until you publish.\n[Open Wiki](command:wikiman.openWiki)"
+      },
+      {
+        "view": "wikiman.pages",
+        "contents": "The pages aren't on this computer yet.\n[Download Wiki](command:wikiman.downloadWiki)",
+        "when": "!wikiman.isDownloaded && !wikiman.isBusy"
+      },
+      {
+        "view": "wikiman.pages",
+        "contents": "This wiki has no pages.\n[New Page](command:wikiman.newPage)",
+        "when": "wikiman.isDownloaded && !wikiman.isBusy"
+      }
+    ]
   },
   "scripts": {
     "vscode:prepublish": "esbuild src/extension.ts --bundle --outfile=out/extension.js --format=cjs --platform=node --external:vscode --minify"

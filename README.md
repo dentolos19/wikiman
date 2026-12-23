@@ -11,20 +11,20 @@ It signs in through VS Code's built-in GitHub authentication, lists your reposit
 - **Open Wiki**: Pick one of your GitHub repositories with a wiki and open it in its own workspace.
 - **Isolated Workspaces**: Each wiki is cloned into the extension's global storage, away from your projects.
 - **Publish Wiki**: Commit and push your changes with a custom message, as a new commit or a single orphaned commit.
-- **Clean Cache**: Remove all locally stored wiki workspaces.
+- **Clean Cache**: Remove all locally stored wiki workspaces, after you confirm.
 
 ## Tech Stack
 
 - [Visual Studio Code Extension API](https://code.visualstudio.com/api) for commands, authentication, and workspaces.
 - [Octokit](https://github.com/octokit/octokit.js) for listing repositories through the GitHub API.
 - [TypeScript](https://www.typescriptlang.org) with [esbuild](https://esbuild.github.io) for bundling and [vsce](https://github.com/microsoft/vscode-vsce) for packaging.
-- [Bun](https://bun.sh) for packages, formatting, and type checking, with [ESLint](https://eslint.org) for linting.
+- [Bun](https://bun.sh) for packages, linting, formatting, type checking, and tests.
 
 ## Getting Started
 
 ### Prerequisites
 
-- [Bun](https://bun.sh) 1.3 or newer
+- [Bun](https://bun.sh) 1.5 or newer
 - [Visual Studio Code](https://code.visualstudio.com) 1.109 or newer
 - [Git](https://git-scm.com)
 - [Just](https://just.systems)

@@ -1,6 +1,6 @@
 # 0001. VS Code Extension
 
-- Status: Accepted
+- Status: Accepted, with the linter and development build superseded by 0004
 - Date: 2026-11-28
 
 ## Context

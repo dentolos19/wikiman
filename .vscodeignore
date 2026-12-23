@@ -1,10 +1,11 @@
-*.map
-*.ts
 *.vsix
 .DS_Store
 .editorconfig
 .env*
+.github/**
 .gitignore
+.gitleaks.toml
+.gitleaksignore
 .playwright-cli/
 .tmp/
 .vscode/**
@@ -17,7 +18,10 @@ Thumbs.db
 banner.png
 bun.lock
 docs/**
-eslint.config.mjs
 node_modules/
+out/**
 src/**
+tests/**
 tsconfig.json
+
+!out/extension.js

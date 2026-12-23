@@ -1,12 +1,14 @@
 {
+  "include": ["src", "tests"],
   "compilerOptions": {
-    "lib": ["es2022"],
-    "module": "node16",
-    "outDir": "out",
-    "rootDir": "src",
-    "sourceMap": true,
-    "strict": true,
     "target": "es2022",
-    "types": ["node"]
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "types": ["bun", "node"],
+    "skipLibCheck": true,
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
   }
 }

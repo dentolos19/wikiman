@@ -1,6 +1,6 @@
 # 0003. Justfile Commands
 
-- Status: Accepted
+- Status: Accepted, with the linter superseded by 0004
 - Date: 2026-12-21
 
 ## Context

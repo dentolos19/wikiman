@@ -10,12 +10,9 @@
       }
     },
     {
-      "label": "Watch",
+      "label": "Build",
       "type": "shell",
-      "command": "bun",
-      "args": ["run", "watch"],
-      "problemMatcher": "$tsc-watch",
-      "isBackground": true,
+      "command": "just build",
       "presentation": {
         "reveal": "never"
       },

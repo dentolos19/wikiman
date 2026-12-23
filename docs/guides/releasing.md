@@ -5,10 +5,11 @@ Wikiman is distributed through the [Visual Studio Marketplace](https://marketpla
 ## Package
 
 1. Bump `version` in [`package.json`](../../package.json) and add an entry to [`CHANGELOG.md`](../../CHANGELOG.md) that links the upcoming GitHub release.
-2. Run `just check`.
+2. Run `just check` and `just test`.
 
    ```sh
    just check
+   just test
    ```
 
 3. Package the extension. The `vscode:prepublish` script bundles `src/extension.ts` into `out/extension.js` with esbuild, and vsce writes `extension.vsix`.

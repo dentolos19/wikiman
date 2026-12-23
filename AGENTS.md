@@ -1,6 +1,6 @@
 # Agent Instructions
 
-Wikiman is a Visual Studio Code extension that opens a GitHub repository's wiki in its own workspace and publishes changes back to GitHub. It runs in the VS Code extension host and is published to the Visual Studio Marketplace.
+Wikiman is a Visual Studio Code extension that downloads a GitHub repository's wiki into its own workspace, lists its pages, and publishes changes back to GitHub. It runs in the VS Code extension host and is published to the Visual Studio Marketplace.
 
 ## Commands
 
@@ -19,9 +19,11 @@ TypeScript on the VS Code Extension API with Octokit, bundled by esbuild, packag
 
 ## Rules
 
-- Keep the `wikiman.workspace.*` settings internal; the extension writes them into each generated wiki workspace.
-- Run Git through `src/git.ts`, never through a shell or `terminal.sendText`. Repository names and commit messages would run as commands.
-- Keep code that imports `vscode` out of `src/wiki.ts`, so `bun test` can load it.
+- Treat everything in a wiki as untrusted, including page names, since anyone may be able to edit it. The extension runs in Restricted Mode because it never acts on workspace settings or files. See [0005](docs/decisions/0005-wiki-safety.md).
+- Recognize a wiki by its place in the extension's storage, and check names with `isRepoName` before they become a path or an address.
+- Run Git through `src/git.ts`, never through a shell or the terminal. Pass tokens in its options, never in arguments or addresses.
+- Wrap page names in `escapeLinks` in notifications. VS Code turns `[text](command:...)` there into a link that runs commands.
+- Keep code that imports `vscode` out of `src/git.ts`, `src/pages.ts`, `src/store.ts`, and `src/wiki.ts`, so `bun test` can load them.
 - Add an entry to `CHANGELOG.md` and bump `version` in `package.json` for each release.
 
 ## Documentation

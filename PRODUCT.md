@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Editing a GitHub wiki locally normally means cloning its separate `.wiki.git` repository and committing and pushing by hand. Wikiman turns that into Command Palette commands inside VS Code. Remote browsing extensions, such as Remote Repositories, cannot open wikis, and no other extension specializes in them.
+Editing a GitHub wiki locally normally means cloning its separate `.wiki.git` repository and committing, merging, and pushing by hand. Wikiman turns that into a list of pages and a Publish button inside VS Code. Remote browsing extensions, such as Remote Repositories, cannot open wikis, and no other extension specializes in them.
 
 ## Users
 
@@ -10,10 +10,19 @@ Developers who maintain wikis for their own GitHub repositories and prefer to wr
 
 ## Core Features
 
-- **Open Wiki** (`wikiman.openWiki`): Signs in with VS Code's GitHub authentication using the `repo` scope, lists the user's repositories that have a wiki and are not archived, and opens the chosen one. It creates a `.code-workspace` file in the extension's global storage, or asks whether to reopen or replace an existing one, and recommends markdownlint and GitHub-styled Markdown preview.
-- **Wiki Initialization**: When a wiki workspace opens for the first time, the extension clones the wiki repository into it in the integrated terminal. The workspace must be trusted, and the repository name in its settings must be a valid GitHub wiki name.
-- **Publish Wiki** (`wikiman.publishWiki`): Checks that the workspace's `origin` remote matches the wiki, asks for a commit mode and message, saves open files, and pushes to `master`. It stops at the first Git command that fails. The new commit mode adds a commit; the orphaned commit mode squashes the whole history into one commit and force-pushes.
-- **Clean Cache** (`wikiman.cleanCache`): Deletes every stored wiki workspace, after a confirmation.
+- **Open Wiki** (`wikiman.openWiki`): Lists the wikis on this computer right away, then the user's repositories that have a wiki and are not archived. It signs in with VS Code's GitHub authentication using the `repo` scope. The wiki is downloaded before anything opens, so a failure leaves the user where they were. The workspace recommends markdownlint and GitHub-styled Markdown preview.
+- **Pages**: Lists the pages by title, with what publishing would change. Pages can be created, renamed, deleted, compared with GitHub, and restored. Renaming offers to update the links on other pages.
+- **Wiki Links**: `[[Page]]` links open their page, offer to create a missing one, and complete as the user types.
+- **Get Latest Changes** (`wikiman.getLatestChanges`): Brings in what others changed. It also runs when a wiki opens, unless `wikiman.getChangesOnOpen` is off. It never overwrites an edited page.
+- **Publish Wiki** (`wikiman.publishWiki`): Saves open files, asks for a description, combines the changes with newer ones on GitHub, and pushes to the wiki's branch. When both sides changed the same lines, the user chooses what to keep in VS Code's conflict editor and publishes again, or cancels the merge.
+- **Publish as a Single Commit** (`wikiman.publishWikiAsSingleCommit`): Replaces the whole history with one commit, after a confirmation. It never drops what someone else just published.
+- **Wikis**: Lists the wikis on this computer. Each can be opened, downloaded again, or removed, and `wikiman.cleanCache` removes all of them. The confirmation says how many unpublished changes would be lost.
+
+## Behavior to Keep
+
+- Nothing changes on GitHub until the user publishes.
+- Being offline or refused by GitHub leaves every change in place, ready to publish later.
+- Hidden files, such as `.vscode`, and symbolic links stay in the wiki but never reach the disk. A wiki can be open for anyone to edit, and those files can run code or point outside of the wiki.
 
 ## Scope
 

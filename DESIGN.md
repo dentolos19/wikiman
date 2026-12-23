@@ -1,17 +1,29 @@
 # Design System
 
-Wikiman has no custom views or webviews. Its interface is built entirely from native VS Code components, so it follows the user's theme.
+Wikiman has no webviews. Its interface is built entirely from native VS Code components, so it follows the user's theme and [VS Code's UX guidelines](https://code.visualstudio.com/api/ux-guidelines/overview).
 
 ## Components
 
-- **Commands**: Contributed under the `Wikiman` category with Title Case titles, such as `Wikiman: Open Wiki`.
-- **Quick Picks**: Repository selection uses the repository's full name as the label, its description as the detail, and the `github` codicon. The commit mode picker uses the `git-commit` and `git-pull-request` codicons, with `Recommended` and `Advanced` descriptions.
-- **Input Boxes**: The commit message prompt uses a placeholder ending in an ellipsis, such as `Enter a commit message...`.
-- **Notifications**: Information and error messages are short sentences, often ending in an exclamation mark. Follow-up actions are offered as message buttons, such as `Open Wiki`.
-- **Dialogs**: Deleting local wikis asks in a modal dialog that says unpublished changes will be lost.
-- **Terminal**: Cloning, committing, and pushing run as VS Code tasks in the terminal so the user can follow and answer prompts. Other Git commands run out of sight.
+- **Views**: The Wikiman container in the Activity Bar holds two views. **Pages** only shows in a wiki's window. **Wikis** shows everywhere, and starts collapsed below Pages.
+- **Pages**: Show titles instead of file names. A change shows as a word after the title, such as `Edited`, and a color, so it never depends on color alone. Colors come from the Git extension, or from the `wikiman.*` colors in Restricted Mode, where that extension is off.
+- **View Message**: One sentence above the pages for a state that lasts, such as being offline or in the middle of a merge.
+- **Welcome Views**: One or two sentences and one button.
+- **Status Bar**: One item, `Publish 3 Changes`, only while there is something to publish or something running.
+- **Commands**: Contributed under the `Wikiman` category with Title Case titles. Titles end in an ellipsis when they ask for more, such as `New Page...`. Commands that need a page or wiki stay out of the Command Palette.
+- **Quick Picks**: Wikis on this computer come first and work offline. Loading, signing in, and trying again happen inside the list.
+- **Input Boxes**: Check the value while the user types. The description for publishing is filled in, so <kbd>Enter</kbd> is enough.
+- **Notifications**: Only for the result of something the user started, with the next step as a button. Keep them under 60 characters unless they have a button, because VS Code cuts off the rest. Errors also offer `Show Log`.
+- **Dialogs**: Modal, only before something is lost or when the user has to pick a side. The button names the action, such as `Discard`.
+- **Progress**: In the view and the status bar. Downloading uses a notification that can be canceled, since no wiki window is open yet.
+
+## Writing
+
+- Say what happened, then what to do. Use sentences without exclamation marks.
+- Say `publish`, `page`, and `this computer`, and leave Git words, such as push and clone, to the log. `Commit`, `merge`, and `conflict` stay, because VS Code and GitHub show them too.
+- Closing a dialog or an input box is a choice, so it needs no message.
 
 ## Branding
 
 - **Icon**: [`public/icon.png`](public/icon.png), a wiki page with a pen, by Freepik.
+- **View Icon**: [`public/view.svg`](public/view.svg), the same page and pen as a 24-pixel outline in one color, which VS Code tints.
 - **Colors**: Lavender `#e3e7f4`, slate `#3f3f4c`, and gray-blue `#8f99b2`, with red, yellow, and green accents from the icon, used in the README banner.

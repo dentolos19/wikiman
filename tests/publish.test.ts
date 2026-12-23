@@ -16,6 +16,7 @@ import {
   pullChanges,
   type RunGit,
   resolveConflict,
+  showPublished,
   stageRename,
 } from "../src/wiki";
 
@@ -198,6 +199,34 @@ describe("publishing as a single commit", () => {
     expect(published()).toEqual(["Second", "First"]);
   });
 
+  test("leaves the wiki usable when the window closes before it finishes", async () => {
+    write("Home.md", "changed");
+    let closed = false;
+    const closing: RunGit = (args, options) => {
+      closed ||= args[0] === "push";
+      return closed ? Promise.reject(new Error("The window closed")) : git(args, options);
+    };
+    await expect(
+      publishChanges({ directory: wiki, git: closing, message: "Squashed", squash: true }),
+    ).rejects.toThrow();
+    expect(run(wiki, "symbolic-ref", "--short", "HEAD").trim()).toBe("master");
+    expect(await changes()).toEqual(["modified Home.md"]);
+    expect(await publish("Second")).toBe("published");
+    expect(run(remote, "show", "master:Home.md")).toBe("changed");
+  });
+
+  test("catches up when the window closes right after the push", async () => {
+    write("Home.md", "changed");
+    const closing: RunGit = (args, options) =>
+      args[0] === "update-ref" ? Promise.reject(new Error("The window closed")) : git(args, options);
+    await expect(
+      publishChanges({ directory: wiki, git: closing, message: "Squashed", squash: true }),
+    ).rejects.toThrow();
+    expect(await pullChanges(git)).toBe("updated");
+    expect(await changes()).toEqual([]);
+    expect(published()).toEqual(["Squashed"]);
+  });
+
   test("lets other computers follow the new history with their edits", async () => {
     run(other, "checkout", "--quiet", "--orphan", "single");
     write("Setup.md", "theirs", other);
@@ -306,6 +335,13 @@ describe("getting changes", () => {
 });
 
 describe("protection", () => {
+  test("never lets a link in a page write files", async () => {
+    const target = path.join(root, "written");
+    expect(await showPublished(git, `--output=${target}`, "Home.md")).toBe("");
+    expect(fs.readdirSync(root).filter((file) => file.startsWith("written"))).toEqual([]);
+    expect(await showPublished(git, "refs/remotes/origin/master", "Setup.md")).toBe("setup\n");
+  });
+
   const isProtected = async () => {
     expect(fs.existsSync(path.join(wiki, ".vscode"))).toBe(false);
     expect(fs.lstatSync(path.join(wiki, "Link.md")).isSymbolicLink()).toBe(false);

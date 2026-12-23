@@ -2,7 +2,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { count } from "../messages";
 import { comparePages, getPageTitle, isHomePage, isPage, isSpecialPage } from "../pages";
-import type { Change } from "../wiki";
+import { type Change, showPublished } from "../wiki";
 import type { OpenWiki } from "../workspace";
 
 const scheme = "wikiman-page";
@@ -49,8 +49,7 @@ export class PagesView implements vscode.TreeDataProvider<PageEntry>, vscode.Dis
         },
       }),
       vscode.workspace.registerTextDocumentContentProvider(publishedScheme, {
-        provideTextDocumentContent: ({ path: file, query }) =>
-          wiki.git(["show", `${query}:${file.slice(1)}`]).catch(() => ""),
+        provideTextDocumentContent: ({ path: file, query }) => showPublished(wiki.git, query, file.slice(1)),
       }),
       wiki.onDidChange(() => this.update()),
     ];

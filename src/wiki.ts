@@ -247,6 +247,12 @@ export async function discardChange(git: RunGit, { file }: Change) {
   await git(["checkout", base || "HEAD", "--", file]);
 }
 
+/** Reads a page as GitHub has it. A link in a page can make this address, so only accept a revision of GitHub's. */
+export async function showPublished(git: RunGit, revision: string, file: string) {
+  // Git would read anything else as an option, such as one that writes a file.
+  return revision.startsWith("refs/remotes/origin/") ? git(["show", `${revision}:${file}`]).catch(() => "") : "";
+}
+
 /** Brings in what others changed on GitHub, and reports how that went. */
 export async function pullChanges(git: RunGit): Promise<"blocked" | "conflict" | "current" | "updated"> {
   await git(["fetch", "--no-recurse-submodules", "origin"]);
@@ -282,6 +288,11 @@ export async function pullChanges(git: RunGit): Promise<"blocked" | "conflict" |
 
 /** Moves local work on top of a history that someone replaced with a single commit. */
 async function followNewHistory(git: RunGit, upstream: string) {
+  // The window closed after publishing as a single commit, so GitHub already has exactly these pages.
+  if ((await git(["write-tree"])) === (await git(["rev-parse", `${upstream}^{tree}`]))) {
+    await git(["reset", "--quiet", "--soft", upstream]);
+    return;
+  }
   const fork = await git(["merge-base", "--fork-point", upstream, "HEAD"]).catch(() => "");
   if (!fork) {
     throw new GitError("blocked", "The wiki's history was replaced on GitHub.");
@@ -387,14 +398,12 @@ async function commitChanges(git: RunGit, status: WikiStatus, message: string) {
 async function pushSquashed(git: RunGit, branch: string, message: string) {
   const local = `refs/heads/${branch}`;
   const published = await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]).catch(() => "");
-  await git(["checkout", "--quiet", "--orphan", "wikiman-single-commit"]);
-  try {
-    await git(["commit", "--quiet", "--file=-"], { input: message });
-    // Only replace the history that was just fetched, never pages that someone published since.
-    await git(["push", `--force-with-lease=${local}:${published.trim()}`, "origin", `HEAD:${local}`]);
-    await git(["update-ref", local, "HEAD"]);
-  } finally {
-    await git(["symbolic-ref", "HEAD", local]);
-    await git(["branch", "--delete", "--force", "wikiman-single-commit"]).catch(() => {});
-  }
+  const signed = await git(["config", "--type=bool", "--get", "commit.gpgsign"]).catch(() => "");
+  // Build the commit without moving HEAD, so a window that closes half-way leaves the wiki as it was.
+  const tree = (await git(["write-tree"])).trim();
+  const sign = signed.trim() === "true" ? ["-S"] : [];
+  const commit = (await git(["commit-tree", ...sign, "-F", "-", tree], { input: message })).trim();
+  // Only replace the history that was just fetched, never pages that someone published since.
+  await git(["push", `--force-with-lease=${local}:${published.trim()}`, "origin", `${commit}:${local}`]);
+  await git(["update-ref", local, commit]);
 }

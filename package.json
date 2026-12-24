@@ -450,7 +450,12 @@
       {
         "view": "wikiman.pages",
         "contents": "This wiki has no pages.\n[New Page](command:wikiman.newPage)",
-        "when": "wikiman.isDownloaded && !wikiman.isBusy"
+        "when": "wikiman.isDownloaded && !wikiman.isBusy && !wikiman.hasFailed"
+      },
+      {
+        "view": "wikiman.pages",
+        "contents": "Wikiman can't read this wiki. Your files are still in its folder, and the log has the reason.\n[Show Log](command:wikiman.showLog)",
+        "when": "wikiman.isDownloaded && !wikiman.isBusy && wikiman.hasFailed"
       }
     ]
   },

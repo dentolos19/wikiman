@@ -96,10 +96,11 @@ export class PagesView implements vscode.TreeDataProvider<PageEntry>, vscode.Dis
   }
 
   update() {
-    const { conflicts, isBusy, isOffline, pending, progress, status } = this.wiki;
+    const { conflicts, hasFailed, isBusy, isOffline, pending, progress, status } = this.wiki;
     const setContext = (key: string, value: boolean) =>
       vscode.commands.executeCommand("setContext", `wikiman.${key}`, value);
     void setContext("isBusy", isBusy);
+    void setContext("hasFailed", hasFailed);
     void setContext("isDownloaded", this.wiki.isDownloaded);
     void setContext("isMerging", status?.merging === true);
 

@@ -14,11 +14,28 @@ import type { OpenWiki } from "../workspace";
 
 const publishAnyway = "Replace History";
 
+/** Saves open files. Going on without one would publish an older version of it. */
+async function savePages(wiki: OpenWiki) {
+  await vscode.workspace.saveAll();
+  const unsaved = vscode.workspace.textDocuments.find(({ isDirty, uri }) => isDirty && wiki.has(uri));
+  if (!unsaved) {
+    return true;
+  }
+  const button = "Open Page";
+  const message = escapeLinks(`Couldn't save ${getPageTitle(unsaved.fileName)}. Save it, then try again.`);
+  if ((await vscode.window.showWarningMessage(message, button)) === button) {
+    await vscode.window.showTextDocument(unsaved);
+  }
+  return false;
+}
+
 export async function publishWiki(wiki: OpenWiki, squash = false) {
   if (wiki.isBusy) {
     return;
   }
-  await vscode.workspace.saveAll();
+  if (!(await savePages(wiki))) {
+    return;
+  }
   await wiki.refresh();
   if (wiki.status?.merging) {
     // The merge has its own message, and the edits already have one.
@@ -80,6 +97,7 @@ async function publish(wiki: OpenWiki, message: string, squash: boolean): Promis
   } catch (error) {
     await showProblem({
       action: "publish the wiki",
+      directory: wiki.directory,
       error,
       name: wiki.name,
       retry: () => publish(wiki, message, squash),
@@ -124,16 +142,28 @@ export async function chooseSide(wiki: OpenWiki, conflict: Change) {
   if (!answer) {
     return false;
   }
-  await resolveConflict(wiki.git, conflict, answer === mine ? "mine" : "github");
-  await wiki.refresh();
-  return true;
+  try {
+    await resolveConflict(wiki.git, conflict, answer === mine ? "mine" : "github");
+    return true;
+  } catch (error) {
+    await showProblem({
+      action: `settle ${title}`,
+      directory: wiki.directory,
+      error,
+      name: wiki.name,
+      retry: () => chooseSide(wiki, conflict),
+    });
+    return false;
+  } finally {
+    await wiki.refresh();
+  }
 }
 
 export async function cancelPublish(wiki: OpenWiki) {
   const button = "Cancel Merge";
   const answer = await vscode.window.showWarningMessage(
     "Go back to your own version of the pages?",
-    { detail: "Choices that you made in pages with conflicts will be lost.", modal: true },
+    { detail: "What you changed since the conflict will be lost.", modal: true },
     button,
   );
   if (answer !== button) {
@@ -142,7 +172,13 @@ export async function cancelPublish(wiki: OpenWiki) {
   try {
     await wiki.run("Canceling", () => cancelMerge(wiki.git));
   } catch (error) {
-    await showProblem({ action: "cancel the merge", error, name: wiki.name, retry: () => cancelPublish(wiki) });
+    await showProblem({
+      action: "cancel the merge",
+      directory: wiki.directory,
+      error,
+      name: wiki.name,
+      retry: () => cancelPublish(wiki),
+    });
   }
 }
 
@@ -150,7 +186,9 @@ export async function getLatestChanges(wiki: OpenWiki): Promise<void> {
   if (wiki.isBusy) {
     return;
   }
-  await vscode.workspace.saveAll();
+  if (!(await savePages(wiki))) {
+    return;
+  }
   try {
     const result = await wiki.run("Getting Changes", () => wiki.reach(pullChanges));
     if (result === "current") {
@@ -169,6 +207,7 @@ export async function getLatestChanges(wiki: OpenWiki): Promise<void> {
   } catch (error) {
     await showProblem({
       action: "get the latest changes",
+      directory: wiki.directory,
       error,
       name: wiki.name,
       retry: () => getLatestChanges(wiki),

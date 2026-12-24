@@ -24,6 +24,6 @@ Wikiman has no webviews. Its interface is built entirely from native VS Code com
 
 ## Branding
 
-- **Icon**: [`public/icon.png`](public/icon.png), a wiki page with a pen, by Freepik.
-- **View Icon**: [`public/view.svg`](public/view.svg), the same page and pen as a 24-pixel outline in one color, which VS Code tints.
-- **Colors**: Lavender `#e3e7f4`, slate `#3f3f4c`, and gray-blue `#8f99b2`, with red, yellow, and green accents from the icon, used in the README banner.
+- **Icon**: [`public/icon.png`](public/icon.png), a wiki page with a pencil, made from [`public/icon.svg`](public/icon.svg).
+- **View Icon**: [`public/view.svg`](public/view.svg), a page and a pen as a 24-pixel outline in one color, which VS Code tints.
+- **Colors**: Lavender `#e3e7f4`, slate `#3f3f4c`, and gray-blue `#8f99b2`, with the yellow of the pencil as the accent, used in the icon and the README banner.

@@ -20,6 +20,7 @@ bun.lock
 docs/**
 node_modules/
 out/**
+public/icon.svg
 src/**
 tests/**
 tsconfig.json

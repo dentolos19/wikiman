@@ -7,10 +7,10 @@ Wikiman has no webviews. Its interface is built entirely from native VS Code com
 - **Views**: The Wikiman container in the Activity Bar holds two views. **Pages** only shows in a wiki's window. **Wikis** shows everywhere, and starts collapsed below Pages.
 - **Pages**: Show titles instead of file names. A change shows as a word after the title, such as `Edited`, and a color, so it never depends on color alone. Colors come from the Git extension, or from the `wikiman.*` colors in Restricted Mode, where that extension is off.
 - **View Message**: One sentence above the pages for a state that lasts, such as being offline or in the middle of a merge.
-- **Welcome Views**: One or two sentences and one button.
+- **Welcome Views**: One or two sentences and one button, also when a wiki can't be read.
 - **Status Bar**: One item, `Publish 3 Changes`, only while there is something to publish or something running.
 - **Commands**: Contributed under the `Wikiman` category with Title Case titles. Titles end in an ellipsis when they ask for more, such as `New Page...`. Commands that need a page or wiki stay out of the Command Palette.
-- **Quick Picks**: Wikis on this computer come first and work offline. Loading, signing in, and trying again happen inside the list.
+- **Quick Picks**: Wikis on this computer come first and work offline. Loading, signing in, and trying again happen inside the list, and stay visible whatever the user typed.
 - **Input Boxes**: Check the value while the user types. The description for publishing is filled in, so <kbd>Enter</kbd> is enough.
 - **Notifications**: Only for the result of something the user started, with the next step as a button. Keep them under 60 characters unless they have a button, because VS Code cuts off the rest. Errors also offer `Show Log`.
 - **Dialogs**: Modal, only before something is lost or when the user has to pick a side. The button names the action, such as `Discard`.

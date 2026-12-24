@@ -16,6 +16,16 @@ It signs in through VS Code's built-in GitHub authentication, lists your reposit
 - **Work Offline**: Edit downloaded wikis without a connection, and publish later.
 - **Wikis**: See the wikis on this computer, and remove them after a warning about unpublished changes.
 
+## Usage
+
+You need [Git](https://git-scm.com) and a GitHub repository whose wiki has at least one page.
+
+1. Select **Open Wiki** in the Wikiman view or the Command Palette, sign in to GitHub, and choose a repository.
+2. Edit, create, rename, and delete pages. Each one shows what you changed.
+3. Select **Publish Wiki**, or the button in the status bar, and describe your changes.
+
+A wiki opens in Restricted Mode, and everything in Wikiman works there. You don't need to trust it.
+
 ## Tech Stack
 
 - [Visual Studio Code Extension API](https://code.visualstudio.com/api) for views, commands, authentication, and workspaces.

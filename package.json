@@ -16,6 +16,14 @@
   "categories": [
     "Other"
   ],
+  "keywords": [
+    "documentation",
+    "git",
+    "github",
+    "markdown",
+    "wiki"
+  ],
+  "license": "MIT",
   "activationEvents": [
     "onStartupFinished"
   ],

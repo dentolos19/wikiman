@@ -15,6 +15,7 @@ import {
 import { type Change, discardChange, getWikiPage, stageRename } from "../wiki";
 import type { OpenWiki } from "../workspace";
 
+/** Creates and opens a page, and returns its address unless the user cancels. */
 export async function newPage(wiki: OpenWiki, suggestion?: string) {
   const files = wiki.status?.files ?? [];
   const title = await vscode.window.showInputBox({
@@ -35,11 +36,11 @@ export async function newPage(wiki: OpenWiki, suggestion?: string) {
   if (await vscode.workspace.applyEdit(edit)) {
     await vscode.window.showTextDocument(uri);
     await wiki.refresh();
-  } else {
-    vscode.window.showErrorMessage(
-      escapeLinks(`Couldn't create ${title.trim()}. A file with this name may already exist.`),
-    );
+    return uri;
   }
+  vscode.window.showErrorMessage(
+    escapeLinks(`Couldn't create ${title.trim()}. A file with this name may already exist.`),
+  );
 }
 
 /** Finds the links to a page, leaving out pages that are too unusual to open as text. */
@@ -133,7 +134,8 @@ export async function renamePage(wiki: OpenWiki, file: string) {
       await document.save();
     }
   }
-  await stageRename(wiki.git, file, newFile);
+  // The page already has its new name, and publishing finds the rename by itself.
+  await stageRename(wiki.git, file, newFile).catch(() => {});
   await wiki.refresh();
 }
 
@@ -142,12 +144,12 @@ export async function deletePage(wiki: OpenWiki, file: string) {
   const pages = (await findLinks(wiki, file, file)).filter(
     ({ document }) => document.uri.fsPath !== wiki.getUri(file).fsPath,
   );
-  const isNew = wiki.status?.changes.some((change) => change.file === file && change.kind === "new");
+  const kind = wiki.status?.changes.find((change) => change.file === file)?.kind;
   const answer = await vscode.window.showWarningMessage(
     `Delete ${title}?`,
     {
       detail: [
-        isNew ? "It was never published." : "GitHub keeps it until you publish.",
+        kind === "new" ? "It was never published." : "GitHub keeps it until you publish.",
         ...(pages.length > 0 ? [`${count(pages.length, "page")} ${pages.length === 1 ? "links" : "link"} to it.`] : []),
       ].join(" "),
       modal: true,
@@ -161,10 +163,11 @@ export async function deletePage(wiki: OpenWiki, file: string) {
   try {
     await vscode.workspace.fs.delete(uri, { useTrash: true });
   } catch {
-    // Remote computers have no trash. Published pages can still be restored.
+    // Remote computers have no trash. Pages without changes can still be restored from GitHub's version.
     const permanent = "Delete Permanently";
     const message = `Couldn't move ${title} to the trash.`;
-    if ((await vscode.window.showWarningMessage(message, { modal: true }, permanent)) !== permanent) {
+    const detail = "Your changes to it will be lost.";
+    if (kind && (await vscode.window.showWarningMessage(message, { detail, modal: true }, permanent)) !== permanent) {
       return;
     }
     await vscode.workspace.fs.delete(uri);
@@ -192,7 +195,13 @@ export async function discardPage(wiki: OpenWiki, change: Change) {
     await document?.save();
     await wiki.run("Restoring", () => discardChange(wiki.git, change));
   } catch (error) {
-    await showProblem({ action: `restore ${title}`, error, name: wiki.name, retry: () => discardPage(wiki, change) });
+    await showProblem({
+      action: `restore ${title}`,
+      directory: wiki.directory,
+      error,
+      name: wiki.name,
+      retry: () => discardPage(wiki, change),
+    });
   }
 }
 

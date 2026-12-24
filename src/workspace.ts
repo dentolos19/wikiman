@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { GitError, type GitOptions, runGit } from "./git";
@@ -8,6 +7,7 @@ import {
   getConflicts,
   getStatus,
   hasWikiRemote,
+  isWikiDownloaded,
   protectOldWiki,
   pullChanges,
   type RunGit,
@@ -15,7 +15,7 @@ import {
 } from "./wiki";
 
 /** Finds Git the way VS Code does, so its `git.path` setting applies. */
-async function getGitPath() {
+export async function getGitPath() {
   try {
     const extension = vscode.extensions.getExtension("vscode.git");
     if (extension) {
@@ -53,6 +53,8 @@ export async function useAccount<T>(log: vscode.LogOutputChannel, work: (options
 export class OpenWiki implements vscode.Disposable {
   /** Conflicts that still need a decision. */
   conflicts: Change[] = [];
+  /** Git can't read the wiki, such as after it was changed outside of Wikiman. */
+  hasFailed = false;
   isOffline = false;
   /** What is going on, such as `Publishing`. Empty when nothing is. */
   progress = "";
@@ -92,7 +94,7 @@ export class OpenWiki implements vscode.Disposable {
   }
 
   get isDownloaded() {
-    return fs.existsSync(path.join(this.directory, ".git"));
+    return isWikiDownloaded(this.directory);
   }
 
   /** How many changes publishing would send, or at least one when only commits are left. */
@@ -102,6 +104,11 @@ export class OpenWiki implements vscode.Disposable {
 
   getUri(file: string) {
     return vscode.Uri.file(path.join(this.directory, file));
+  }
+
+  has(uri: vscode.Uri) {
+    const file = path.relative(this.directory, uri.fsPath);
+    return uri.scheme === "file" && !file.startsWith("..") && !path.isAbsolute(file);
   }
 
   /** Runs Git for local work, which needs no account. */
@@ -125,8 +132,11 @@ export class OpenWiki implements vscode.Disposable {
   private async update() {
     try {
       this.status = this.isDownloaded ? await getStatus(this.git) : undefined;
+      this.hasFailed = false;
       this.conflicts = this.status?.merging ? await getConflicts(this.directory, this.status) : [];
     } catch (error) {
+      this.hasFailed = true;
+      this.status = undefined;
       this.log.error(error instanceof Error ? error : String(error));
     }
     this.changed.fire();

@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { getErrorKind, getGitEnvironment, runGit } from "../src/git";
-import { findOpenWiki, getWikiDirectory, listWikis, removeWiki } from "../src/store";
+import { addWiki, findOpenWiki, getWikiDirectory, listWikis, removeWiki } from "../src/store";
 import { getWikiPage, getWikiRemote, isRepoName, parseWikiRemote } from "../src/wiki";
 
 const unsafeNames = [
@@ -68,8 +68,10 @@ test("recognizes why Git failed", () => {
       "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
       "remote: Permission to user/repo.wiki.git denied to sam.\nfatal: unable to access 'x': The requested URL returned error: 403",
       "git@github.com: Permission denied (publickey).",
+      "Author identity unknown\n\n*** Please tell me who you are.\n\nfatal: unable to auto-detect email address",
     ],
     blocked: ["error: Your local changes to the following files would be overwritten by merge:\n\tHome.md"],
+    locked: ["fatal: Unable to create '/wikis/a/b/wiki/.git/index.lock': File exists."],
     notFound: ["remote: Repository not found.\nfatal: repository 'https://github.com/a/b.wiki.git/' not found"],
     offline: [
       "fatal: unable to access 'x': Could not resolve host: github.com",
@@ -106,13 +108,36 @@ test("sends the token to GitHub only, and keeps it out of the arguments and the 
   expect(lines.join("\n")).not.toMatch(/secret|password|Authorization/);
 });
 
+test("keeps the token out of errors and the log when something prints Git's environment", async () => {
+  const lines: string[] = [];
+  const git = path.join(root, "git");
+  fs.writeFileSync(git, "#!/bin/sh\nenv >&2\necho token=secret-token >&2\nexit 1\n", { mode: 0o755 });
+  const error = await runGit(["fetch"], {
+    log: (line) => lines.push(line),
+    path: git,
+    token: "secret-token",
+  }).catch((reason) => reason);
+  expect(error.message).toContain("Authorization: Basic ***");
+  for (const text of [error.message, lines.join("\n")]) {
+    expect(text).not.toContain("secret-token");
+    expect(text).not.toContain(btoa("x-access-token:secret-token"));
+  }
+});
+
 test("keeps settings from the environment, except for another repository", () => {
   const environment = getGitEnvironment(
-    { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "a.b", GIT_CONFIG_VALUE_0: "c", GIT_DIR: "/elsewhere" },
+    {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "a.b",
+      GIT_CONFIG_VALUE_0: "c",
+      GIT_DIR: "/elsewhere",
+      GIT_OBJECT_DIRECTORY: "/elsewhere/objects",
+    },
     {},
   );
   expect(environment).toMatchObject({ GIT_CONFIG_COUNT: "4", GIT_CONFIG_KEY_0: "a.b" });
   expect(environment).not.toHaveProperty("GIT_DIR");
+  expect(environment).not.toHaveProperty("GIT_OBJECT_DIRECTORY");
 });
 
 let root: string;
@@ -145,6 +170,45 @@ test("lists and removes wikis one at a time", async () => {
   expect((await listWikis(store)).map(({ name }) => name)).toEqual(["user/second"]);
   await removeWiki(store, "user/second");
   expect(fs.existsSync(path.join(store, "user"))).toBe(false);
+});
+
+describe("downloading into the store", () => {
+  const download = (content: string) => async (directory: string) => {
+    fs.mkdirSync(path.join(directory, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(directory, ".git/index"), "");
+    fs.writeFileSync(path.join(directory, "Home.md"), content);
+  };
+  const fail = () => Promise.reject(new Error("Offline"));
+  const read = () => fs.readFileSync(path.join(store, "user/new/wiki/Home.md"), "utf8");
+  const leftovers = () => fs.readdirSync(store).filter((file) => file.startsWith("."));
+
+  test("keeps the wiki that is here when a new download fails", async () => {
+    await addWiki(store, "user/new", download("mine"));
+    await expect(addWiki(store, "user/new", fail, true)).rejects.toThrow("Offline");
+    expect(read()).toBe("mine");
+    await addWiki(store, "user/new", download("theirs"), true);
+    expect(read()).toBe("theirs");
+    expect(leftovers()).toEqual([]);
+  });
+
+  test("keeps edits when another window finished the same download first", async () => {
+    await addWiki(store, "user/new", async (directory) => {
+      await addWiki(store, "user/new", download("edited meanwhile"));
+      await download("theirs")(directory);
+    });
+    expect(read()).toBe("edited meanwhile");
+    expect(leftovers()).toEqual([]);
+  });
+
+  test("clears old leftovers, but no download that can still be running", async () => {
+    for (const folder of [".temporary-old", ".temporary-new"]) {
+      fs.mkdirSync(path.join(store, folder, "wiki"), { recursive: true });
+    }
+    fs.utimesSync(path.join(store, ".temporary-old"), 0, 0);
+    await addWiki(store, "user/new", download("mine"));
+    expect(leftovers()).toEqual([".temporary-new"]);
+    expect((await listWikis(store)).map(({ name }) => name)).toEqual(["user/first", "user/new", "user/second"]);
+  });
 });
 
 test("never deletes outside of the store", async () => {

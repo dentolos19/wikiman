@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { StoreContext } from "../src/commands/open-wiki";
 
-type Item = { action?: string; detail?: string; kind?: number; label: string; name?: string };
+type Item = { action?: string; alwaysShow?: boolean; detail?: string; kind?: number; label: string; name?: string };
 
 /** What the user does once the items have loaded. */
 let choose: (picker: Picker) => void;
@@ -17,6 +17,7 @@ let newWikis: string[];
 let opened: string[];
 let root: string;
 let signIns: number;
+let warnings: string[];
 
 setDefaultTimeout(60_000);
 
@@ -107,8 +108,9 @@ beforeEach(() => {
   newWikis = [];
   opened = [];
   signIns = 0;
+  warnings = [];
   context = {
-    log: { info: () => {} } as never,
+    log: { info: () => {}, warn: (line: string) => warnings.push(line) } as never,
     setNewWiki: async (name) => void newWikis.push(name),
     storePath: path.join(root, "store"),
   };
@@ -215,7 +217,9 @@ test("explains a GitHub failure in the list", async () => {
     picker.hide?.();
   };
   await openWiki(context);
-  expect(items).toMatchObject([{ action: "signIn", label: "Sign In to GitHub Again" }]);
+  // What the user typed while the list loaded must not hide the way out.
+  expect(items).toMatchObject([{ action: "signIn", alwaysShow: true, label: "Sign In to GitHub Again" }]);
+  expect(warnings.join()).toContain("Bad credentials");
 });
 
 test("asks to sign in once, and stops without a message when the user declines", async () => {

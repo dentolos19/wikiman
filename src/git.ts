@@ -1,7 +1,16 @@
 import { spawn } from "node:child_process";
 
 export type GitErrorKind =
-  "auth" | "blocked" | "cancelled" | "missing" | "notFound" | "offline" | "rejected" | "unknown";
+  | "auth"
+  | "blocked"
+  | "cancelled"
+  | "locked"
+  | "missing"
+  | "notFound"
+  | "offline"
+  | "rejected"
+  | "sameName"
+  | "unknown";
 
 export class GitError extends Error {
   constructor(
@@ -26,15 +35,37 @@ export type GitOptions = {
   token?: string;
 };
 
+/** These point Git at another repository when VS Code was started from a Git hook. */
+const repositoryVariables = new Set([
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_NAMESPACE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_WORK_TREE",
+]);
+
 /** Commands that only look something up. Many run at once, and some fail by design, so they stay out of the log. */
-const lookups = new Set(["config", "diff", "ls-files", "merge-base", "rev-list", "rev-parse", "symbolic-ref"]);
+const lookups = new Set([
+  "config",
+  "diff",
+  "ls-files",
+  "merge-base",
+  "rev-list",
+  "ls-tree",
+  "rev-parse",
+  "symbolic-ref",
+]);
 
 const errorPatterns: [GitErrorKind, RegExp][] = [
+  ["locked", /^(?:error|fatal): Unable to create '.*index\.lock': File exists/m],
   ["blocked", /would be overwritten by|not uptodate|cannot be (?:updated|reset)|Entry '.*' would/i],
   ["notFound", /repository .*not found|does not appear to be a git repository|error: 404/i],
   [
     "auth",
-    /authentication failed|could not read (?:username|password)|permission to .* denied|permission denied \(|error: 40[13]|SAML/i,
+    // Signing in also gives Git the name and email that it asks for.
+    /authentication failed|could not read (?:username|password)|permission to .* denied|permission denied \(|error: 40[13]|SAML|please tell me who you are/i,
   ],
   [
     "offline",
@@ -62,7 +93,7 @@ export function getGitEnvironment(
     settings.push(["user.email", identity.email], ["user.name", identity.name]);
   }
   if (token) {
-    const credentials = Buffer.from(`x-access-token:${token}`).toString("base64");
+    const credentials = getCredentials(token);
     settings.push(
       ["http.https://github.com/.extraHeader", `Authorization: Basic ${credentials}`],
       // Otherwise, Git erases the user's saved password when GitHub refuses the token.
@@ -71,8 +102,7 @@ export function getGitEnvironment(
     );
   }
 
-  // These point Git at another repository when VS Code was started from a Git hook.
-  const { GIT_DIR: _, GIT_INDEX_FILE: __, GIT_WORK_TREE: ___, ...rest } = environment;
+  const rest = Object.fromEntries(Object.entries(environment).filter(([key]) => !repositoryVariables.has(key)));
   const offset = Number(environment.GIT_CONFIG_COUNT) || 0;
   return {
     ...rest,
@@ -91,16 +121,21 @@ export function getGitEnvironment(
   };
 }
 
-/** Removes the passwords that addresses in the user's own Git settings can contain. */
-function hidePasswords(text: string) {
-  return text.replace(/\/\/[^/@\s]+@/g, "//");
+function getCredentials(token: string) {
+  return Buffer.from(`x-access-token:${token}`).toString("base64");
+}
+
+/** Removes passwords in addresses from the user's own Git settings, and the token, which hooks and tracing can print. */
+function hideSecrets(text: string, token?: string) {
+  const result = text.replace(/\/\/[^/@\s]+@/g, "//");
+  return token ? result.replaceAll(getCredentials(token), "***").replaceAll(token, "***") : result;
 }
 
 /** Runs Git without a shell, and rejects with a `GitError` unless it succeeds. */
 export function runGit(args: string[], options: GitOptions = {}) {
   const { directory, input, onProgress, path = "git", signal } = options;
   const log = lookups.has(args[0]) ? undefined : options.log;
-  log?.(hidePasswords(`git ${args.join(" ")}`));
+  log?.(hideSecrets(`git ${args.join(" ")}`, options.token));
 
   return new Promise<string>((resolve, reject) => {
     // The folder goes through `-C`, because Windows would run a `git.exe` from the working directory.
@@ -130,7 +165,7 @@ export function runGit(args: string[], options: GitOptions = {}) {
       }
       // Git writes progress over the same line, so keep only what is left at the end of each.
       const lines = `${errors}\n${Buffer.concat(output).toString("utf8")}`.replace(/[^\n]*\r(?!\n)/g, "");
-      const message = hidePasswords(lines).trim();
+      const message = hideSecrets(lines, options.token).trim();
       log?.(message);
       reject(new GitError(signal?.aborted ? "cancelled" : getErrorKind(message), message));
     });

@@ -38,7 +38,7 @@ export async function activate(context: vscode.ExtensionContext) {
   register("showLog", () => log.show());
   register("refreshWikis", () => wikis.refresh());
   register("openStoredWiki", ({ name }: StoredWiki) => openWikiByName(store, name));
-  register("openStoredWikiInNewWindow", ({ name }: StoredWiki) => openWikiByName(store, name, true));
+  register("openStoredWikiInNewWindow", ({ name }: StoredWiki) => openWikiByName(store, name, { newWindow: true }));
   register("openStoredWikiOnGitHub", ({ name }: StoredWiki) => openAddress(getWikiPage(name)));
   register("downloadWikiAgain", (wiki: StoredWiki) => removeStoredWiki(store, wiki, true));
   register("removeWiki", (wiki: StoredWiki) => removeStoredWiki(store, wiki));
@@ -72,7 +72,7 @@ export async function activate(context: vscode.ExtensionContext) {
   register("cancelMerge", () => cancelPublish(wiki));
   register("downloadWiki", () => downloadOpenWiki(wiki));
   register("openWikiOnGitHub", () => openAddress(getWikiPage(wiki.name)));
-  register("newPage", (title?: unknown) => newPage(wiki, typeof title === "string" ? title : undefined));
+  register("newPage", () => newPage(wiki));
   // Only for pages that have no file to edit: deleted ones, and conflicts without text.
   registerPage("openPage", (entry) => {
     const conflict = wiki.conflicts.find(({ choice, file }) => choice && file === entry.file);

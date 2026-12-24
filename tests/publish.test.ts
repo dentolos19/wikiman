@@ -10,7 +10,9 @@ import {
   discardChange,
   getConflicts,
   getStatus,
+  hasOtherWork,
   hasWikiRemote,
+  isWikiDownloaded,
   protectOldWiki,
   publishChanges,
   pullChanges,
@@ -18,6 +20,7 @@ import {
   resolveConflict,
   showPublished,
   stageRename,
+  unlockWiki,
 } from "../src/wiki";
 
 const name = "user/repo";
@@ -59,6 +62,40 @@ function publishElsewhere(files: Record<string, string | null>, message = "Their
   run(other, "push", "--quiet");
 }
 
+/** Publishes a page whose name this computer can't tell apart from another one. */
+function publishTwin(file: string, content = "twin") {
+  const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: other, encoding: "utf8", input: content });
+  run(
+    other,
+    "-c",
+    "core.ignorecase=false",
+    "-c",
+    "core.precomposeunicode=false",
+    "update-index",
+    "--add",
+    "--cacheinfo",
+    `100644,${blob.trim()},${file}`,
+  );
+  run(other, "commit", "--quiet", "--message=Twin");
+  run(other, "push", "--quiet");
+}
+
+/** Replaces the history on GitHub with one commit of the files in `other`. */
+function replaceHistory() {
+  run(other, "checkout", "--quiet", "--orphan", "single");
+  run(other, "add", ".");
+  run(other, "commit", "--quiet", "--message=Single");
+  run(other, "push", "--quiet", "--force", "origin", "single:master");
+}
+
+/** Refuses every push, the way GitHub does for a protected wiki. */
+function refusePushes(repository = remote) {
+  const hook = path.join(repository, "hooks/pre-receive");
+  fs.mkdirSync(path.dirname(hook), { recursive: true });
+  fs.writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  return () => fs.rmSync(hook);
+}
+
 beforeEach(async () => {
   // The space matches the global storage path on macOS.
   root = fs.mkdtempSync(path.join(os.tmpdir(), "wikiman test-"));
@@ -89,6 +126,72 @@ afterEach(() => {
   delete process.env.GIT_CONFIG_GLOBAL;
   delete process.env.GIT_CONFIG_NOSYSTEM;
   fs.rmSync(root, { force: true, recursive: true });
+});
+
+test("publishes a whole day of work, with a conflict in the middle", async () => {
+  write("Home.md", "one\nmine\nthree\n");
+  write("Guide.md", "guide");
+  fs.renameSync(path.join(wiki, "Setup.md"), path.join(wiki, "Installing.md"));
+  await stageRename(git, "Setup.md", "Installing.md");
+  expect(await publish("Morning")).toBe("published");
+
+  publishElsewhere({ "Guide.md": null, "Home.md": "one\ntheirs\nthree\n", "Team.md": "team" });
+  write("Home.md", "one\nours\nthree\n");
+  fs.rmSync(path.join(wiki, "Installing.md"));
+  expect(await publish("Afternoon")).toBe("conflict");
+  write("Home.md", "one\nours and theirs\nthree\n");
+  expect(await publish("Afternoon")).toBe("published");
+
+  const files = run(remote, "ls-tree", "-r", "--name-only", "master").trim().split("\n");
+  expect(files).toEqual(["Home.md", "Team.md"]);
+  expect(run(remote, "show", "master:Home.md")).toBe("one\nours and theirs\nthree\n");
+  expect(fs.readdirSync(wiki).sort()).toEqual([".git", ...files]);
+  expect(await getStatus(git)).toMatchObject({ ahead: 0, behind: 0, changes: [], merging: false });
+  run(remote, "fsck", "--strict");
+});
+
+describe("downloading", () => {
+  test("never takes an unfinished download for deleted pages", async () => {
+    fs.rmSync(wiki, { recursive: true });
+    run(root, "clone", "--quiet", "--no-checkout", "https://github.com/user/repo.wiki.git", wiki);
+    write("Home.md", "written meanwhile");
+    expect(isWikiDownloaded(wiki)).toBe(false);
+    await expect(publish("Everything deleted")).rejects.toThrow();
+    expect(published()).toEqual(["First"]);
+
+    await cloneWiki(wiki, name, {});
+    expect(await changes()).toEqual(["modified Home.md"]);
+    expect(read("Home.md")).toBe("written meanwhile");
+    expect(read("Setup.md")).toBe("setup\n");
+  });
+
+  test("leaves nothing behind when it fails", async () => {
+    const directory = path.join(root, "store/wiki");
+    await expect(cloneWiki(directory, "user/missing", {})).rejects.toMatchObject({ kind: "notFound" });
+    expect(fs.existsSync(directory)).toBe(false);
+    expect(fs.readdirSync(root).filter((file) => file.startsWith(".download"))).toEqual([]);
+  });
+
+  test("starts an empty wiki, and keeps its pages when GitHub refuses them", async () => {
+    const empty = path.join(root, "remotes/user/empty.wiki.git");
+    run(root, "init", "--quiet", "--bare", "--initial-branch=master", empty);
+    fs.rmSync(wiki, { recursive: true });
+    await cloneWiki(wiki, "user/empty", {});
+    expect(isWikiDownloaded(wiki)).toBe(true);
+
+    write("Home.md", "first");
+    const allow = refusePushes(empty);
+    await expect(publish("First")).rejects.toMatchObject({ kind: "rejected" });
+    expect(await changes()).toEqual(["new Home.md"]);
+
+    // The window closed between the commit and the push.
+    run(wiki, "add", ".");
+    run(wiki, "commit", "--quiet", "--message=First");
+    expect(await getStatus(git)).toMatchObject({ ahead: 1, changes: [{ file: "Home.md", kind: "new" }] });
+    allow();
+    expect(await publish("Unused")).toBe("published");
+    expect(run(empty, "show", "master:Home.md")).toBe("first");
+  });
 });
 
 describe("publishing", () => {
@@ -141,6 +244,70 @@ describe("publishing", () => {
     expect(run(remote, "show", "master:Home.md")).toBe("mine");
   });
 
+  test("keeps every edit when the window closes at any step", async () => {
+    const steps = ["fetch", "add", "commit", "merge", "push"];
+    for (const [index, step] of steps.entries()) {
+      publishElsewhere({ "Setup.md": `theirs ${index}` });
+      write("Home.md", `mine ${index}`);
+      write(`New-${index}.md`, "new");
+      for (const isDone of [false, true]) {
+        let isClosed = false;
+        const closing: RunGit = async (args, options) => {
+          if (!isClosed && args[0] === step) {
+            isClosed = true;
+            await (isDone && git(args, options).catch(() => {}));
+          }
+          return isClosed ? Promise.reject(new Error("The window closed")) : git(args, options);
+        };
+        await publishChanges({ directory: wiki, git: closing, message: "Mine", squash: false }).catch(() => {});
+        expect(read("Home.md")).toBe(`mine ${index}`);
+        expect(read(`New-${index}.md`)).toBe("new");
+      }
+      await publish("Again");
+      expect(run(remote, "show", "master:Home.md")).toBe(`mine ${index}`);
+      expect(run(remote, "show", `master:New-${index}.md`)).toBe("new");
+      expect(run(remote, "show", "master:Setup.md")).toBe(`theirs ${index}`);
+      expect(await getStatus(git)).toMatchObject({ ahead: 0, behind: 0, changes: [] });
+    }
+  });
+
+  test("never reports a publish that another window undid", async () => {
+    write("Home.md", "mine");
+    let commits = 0;
+    const interrupted: RunGit = async (args, options) => {
+      const output = await git(args, options);
+      // Another window goes back to plain changes right before this one pushes.
+      if (args[0] === "rev-parse" && args[1] === "HEAD" && ++commits === 1) {
+        await git(["reset", "--quiet", "--soft", "refs/remotes/origin/master"]);
+      }
+      return output;
+    };
+    const result = await publishChanges({ directory: wiki, git: interrupted, message: "Mine", squash: false });
+    expect(result === "published").toBe(run(remote, "show", "master:Home.md") === "mine");
+    expect(read("Home.md")).toBe("mine");
+  });
+
+  test("explains a lock that an interrupted Git left behind, and removes it", async () => {
+    write("Home.md", "mine");
+    write(".git/index.lock", "");
+    await expect(publish("Mine")).rejects.toMatchObject({ kind: "locked" });
+    expect(await changes()).toEqual(["modified Home.md"]);
+    await unlockWiki(wiki);
+    expect(await publish("Mine")).toBe("published");
+  });
+
+  test("includes pages that the wiki or the user's settings ignore", async () => {
+    publishElsewhere({ ".gitignore": "Draft*\n*.log\n" });
+    await pullChanges(git);
+    write("Draft.md", "only here");
+    write("debug.log", "ignored");
+    expect(await changes()).toEqual(["new Draft.md"]);
+    expect(await hasOtherWork(git)).toBe(true);
+    await publish("Mine");
+    expect(run(remote, "show", "master:Draft.md")).toBe("only here");
+    expect(run(remote, "ls-tree", "--name-only", "master")).not.toContain("debug.log");
+  });
+
   test("leaves everything as it was when GitHub is out of reach", async () => {
     fs.renameSync(remote, `${remote}-gone`);
     write("Home.md", "mine");
@@ -152,8 +319,7 @@ describe("publishing", () => {
 
 test("turns commits back into changes when GitHub refuses them", async () => {
   publishElsewhere({ "Setup.md": "theirs" });
-  fs.mkdirSync(path.join(remote, "hooks"), { recursive: true });
-  fs.writeFileSync(path.join(remote, "hooks/pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  refusePushes();
   write("Home.md", "mine");
   await expect(publish("Mine")).rejects.toMatchObject({ kind: "rejected" });
   expect(await changes()).toEqual(["modified Home.md"]);
@@ -228,10 +394,8 @@ describe("publishing as a single commit", () => {
   });
 
   test("lets other computers follow the new history with their edits", async () => {
-    run(other, "checkout", "--quiet", "--orphan", "single");
     write("Setup.md", "theirs", other);
-    run(other, "commit", "--quiet", "--all", "--message=Single");
-    run(other, "push", "--quiet", "--force", "origin", "single:master");
+    replaceHistory();
 
     write("Home.md", "mine");
     expect(await publish("Mine")).toBe("published");
@@ -239,16 +403,40 @@ describe("publishing as a single commit", () => {
     expect(read("Setup.md")).toBe("theirs");
   });
 
-  test("stops when the new history changed the same page", async () => {
-    run(other, "checkout", "--quiet", "--orphan", "single");
+  test("stops when the new history changed the same page, and continues once the user discards theirs", async () => {
     write("Home.md", "theirs", other);
-    run(other, "commit", "--quiet", "--all", "--message=Single");
-    run(other, "push", "--quiet", "--force", "origin", "single:master");
-
+    replaceHistory();
     write("Home.md", "mine");
     expect(await publish("Mine")).toBe("blocked");
     expect(read("Home.md")).toBe("mine");
     expect(published()).toEqual(["Single"]);
+
+    expect(await getStatus(git)).toMatchObject({ ahead: 0, behind: 1, changes: [{ file: "Home.md" }] });
+    await discardChange(git, (await getStatus(git)).changes[0]);
+    expect(await pullChanges(git)).toBe("updated");
+    expect(read("Home.md")).toBe("theirs");
+  });
+
+  test("never overwrites a new page with one from the new history", async () => {
+    write("New.md", "theirs", other);
+    replaceHistory();
+    write("New.md", "mine");
+    expect(await pullChanges(git)).toBe("blocked");
+    expect(await publish("Mine")).toBe("blocked");
+    expect(read("New.md")).toBe("mine");
+  });
+
+  test("doesn't bring back pages that a forced push removed, but keeps them in Git", async () => {
+    publishElsewhere({ "Secret.md": "password" });
+    await pullChanges(git);
+    run(other, "reset", "--quiet", "--hard", "HEAD~1");
+    run(other, "push", "--quiet", "--force");
+
+    write("Home.md", "mine");
+    expect(await publish("Mine")).toBe("published");
+    expect(run(remote, "ls-tree", "--name-only", "master").trim().split("\n")).toEqual(["Home.md", "Setup.md"]);
+    const kept = run(wiki, "for-each-ref", "--format=%(refname)", "refs/wikiman").trim();
+    expect(run(wiki, "show", `${kept}:Secret.md`)).toBe("password");
   });
 });
 
@@ -281,6 +469,35 @@ describe("conflicts", () => {
     expect(await getStatus(git)).toMatchObject({ ahead: 0, behind: 1, changes: [] });
     expect(await pullChanges(git)).toBe("updated");
     expect(read("Home.md")).toBe("theirs");
+  });
+
+  test("keeps pages that were renamed or created during a merge when it is cancelled", async () => {
+    publishElsewhere({ "Home.md": "theirs" });
+    write("Home.md", "mine");
+    await publish("Mine");
+    write("Setup.md", "edited");
+    fs.renameSync(path.join(wiki, "Setup.md"), path.join(wiki, "Installing.md"));
+    await stageRename(git, "Setup.md", "Installing.md");
+    await cancelMerge(git);
+    expect(read("Installing.md")).toBe("edited");
+  });
+
+  test("only asks about the new names when both sides renamed a page", async () => {
+    run(other, "mv", "Setup.md", "Theirs.md");
+    publishElsewhere({});
+    fs.renameSync(path.join(wiki, "Setup.md"), path.join(wiki, "Mine.md"));
+    await stageRename(git, "Setup.md", "Mine.md");
+    expect(await publish("Mine")).toBe("conflict");
+    const conflicts = await getConflicts(wiki, await getStatus(git));
+    expect(conflicts.map(({ file }) => file)).toEqual(["Mine.md", "Theirs.md"]);
+    await resolveConflict(git, conflicts[0], "mine");
+    await resolveConflict(git, conflicts[1], "github");
+    expect(await publish("Mine")).toBe("published");
+    expect(run(remote, "ls-tree", "--name-only", "master").trim().split("\n")).toEqual([
+      "Home.md",
+      "Mine.md",
+      "Theirs.md",
+    ]);
   });
 
   test("asks which side to keep when a page was deleted or is not text", async () => {
@@ -321,6 +538,40 @@ describe("getting changes", () => {
     expect(await pullChanges(git)).toBe("blocked");
     expect(read("Home.md")).toBe("mine");
     expect((await getStatus(git)).behind).toBe(1);
+  });
+
+  test("never overwrites an ignored file", async () => {
+    publishElsewhere({ ".gitignore": "*.png\nDraft*\n" });
+    await pullChanges(git);
+    write("map.png", "mine");
+    write("Draft.md", "mine");
+    for (const file of ["map.png", "Draft.md"]) {
+      write(file, "theirs", other);
+      run(other, "add", "--force", file);
+    }
+    publishElsewhere({});
+    expect(await pullChanges(git)).toBe("blocked");
+    expect(read("map.png")).toBe("mine");
+    expect(read("Draft.md")).toBe("mine");
+  });
+
+  test("stops before pages that differ only in capital letters overwrite each other", async () => {
+    // Linux tells them apart, so act as if this were macOS or Windows.
+    run(wiki, "config", "core.ignorecase", "true");
+    write("Home.md", "only here");
+    publishTwin("home.md");
+    await expect(pullChanges(git)).rejects.toMatchObject({ kind: "sameName" });
+    await expect(publish("Mine")).rejects.toMatchObject({ kind: "sameName" });
+    expect(read("Home.md")).toBe("only here");
+    expect(await changes()).toEqual(["modified Home.md"]);
+    expect(run(remote, "show", "master:home.md")).toBe("twin");
+  });
+
+  test("lists a page with accents once, however its name was written", async () => {
+    publishTwin("Café.md".normalize("NFD"), "coffee");
+    await pullChanges(git);
+    expect(await changes()).toEqual([]);
+    expect((await getStatus(git)).files).toHaveLength(3);
   });
 
   test("returns edited and deleted pages to the version on GitHub", async () => {
@@ -380,6 +631,27 @@ describe("protection", () => {
     write("Home.md", "one\ntwo\nthree\n");
     await protectOldWiki(wiki, git);
     await isProtected();
+  });
+
+  test("leaves hidden files that the user edited in a wiki from an earlier version", async () => {
+    fs.rmSync(wiki, { recursive: true });
+    run(root, "clone", "--quiet", "https://github.com/user/repo.wiki.git", wiki);
+    write(".vscode/tasks.json", "edited");
+    write(".notes/New.md", "staged");
+    run(wiki, "add", ".notes");
+    await protectOldWiki(wiki, git);
+    expect(read(".vscode/tasks.json")).toBe("edited");
+    expect(read(".notes/New.md")).toBe("staged");
+    expect(await hasOtherWork(git)).toBe(true);
+  });
+
+  test("notices work outside of the pages before a wiki is deleted", async () => {
+    await pullChanges(git);
+    write(".DS_Store", "");
+    expect(await hasOtherWork(git)).toBe(false);
+    write("Home.md", "stashed");
+    run(wiki, "stash", "--quiet");
+    expect(await hasOtherWork(git)).toBe(true);
   });
 
   test("only publishes to the wiki that was opened", async () => {

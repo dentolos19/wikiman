@@ -1,6 +1,10 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isRepoName } from "./wiki";
+import { isRepoName, isWikiDownloaded } from "./wiki";
+
+/** Repository owners can't start with a period, so these folders never look like a wiki. */
+const temporaryPrefix = ".temporary-";
 
 /** A wiki on this computer, kept in `<store>/<owner>/<repository>`. */
 export type StoredWiki = {
@@ -57,10 +61,10 @@ async function getFolders(directory: string) {
   return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 }
 
-export async function createWorkspace(storePath: string, name: string) {
+async function createWorkspace(basePath: string, name: string) {
   const title = `${name.split("/")[1]} wiki`;
   // VS Code names the window and its recent items after this file.
-  const workspacePath = path.join(getBasePath(storePath, name), `${title}.code-workspace`);
+  const workspacePath = path.join(basePath, `${title}.code-workspace`);
   await fs.writeFile(
     workspacePath,
     JSON.stringify(
@@ -77,9 +81,58 @@ export async function createWorkspace(storePath: string, name: string) {
   return workspacePath;
 }
 
+/** Downloads a wiki on the side, so a failure or a closed window leaves what is already here alone. */
+export async function addWiki(
+  storePath: string,
+  name: string,
+  download: (directory: string) => Promise<void>,
+  replace = false,
+): Promise<string> {
+  const basePath = getBasePath(storePath, name);
+  const isHere = () => !replace && isWikiDownloaded(path.join(basePath, "wiki"));
+  if (!isHere()) {
+    await cleanUp(storePath);
+    const temporaryPath = path.join(storePath, `${temporaryPrefix}${randomUUID()}`);
+    try {
+      await download(path.join(temporaryPath, "wiki"));
+      await createWorkspace(temporaryPath, name);
+      // Another window can have finished the same download, and its pages can already have edits.
+      if (!isHere()) {
+        await removeWiki(storePath, name);
+        await fs.mkdir(path.dirname(basePath), { recursive: true });
+        await fs.rename(temporaryPath, basePath);
+      }
+    } finally {
+      await fs.rm(temporaryPath, { force: true, recursive: true });
+    }
+  }
+  return (await getStoredWiki(storePath, name))?.workspacePath ?? createWorkspace(basePath, name);
+}
+
+/** Deletes what an interrupted download or removal left behind, except from the last day, which can still be running. */
+async function cleanUp(storePath: string) {
+  for (const folder of (await getFolders(storePath)).filter((name) => name.startsWith(temporaryPrefix))) {
+    const directory = path.join(storePath, folder);
+    const { mtimeMs } = await fs.stat(directory);
+    if (Date.now() - mtimeMs > 24 * 60 * 60 * 1000) {
+      await fs.rm(directory, { force: true, recursive: true });
+    }
+  }
+}
+
 export async function removeWiki(storePath: string, name: string) {
   const basePath = getBasePath(storePath, name);
-  await fs.rm(basePath, { force: true, recursive: true });
+  const temporaryPath = path.join(storePath, `${temporaryPrefix}${randomUUID()}`);
+  try {
+    // A removal that stops half-way would look like a wiki whose pages the user deleted, so take it away as a whole.
+    await fs.rename(basePath, temporaryPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return;
+    }
+    throw error;
+  }
+  await fs.rm(temporaryPath, { force: true, recursive: true });
   // Leave the owner's folder while it holds other wikis.
   await fs.rmdir(path.dirname(basePath)).catch(() => {});
 }

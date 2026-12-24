@@ -1,12 +1,11 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
+import * as fs from "node:fs/promises";
 import * as vscode from "vscode";
 import { runGit } from "../git";
 import { getSession, getWikiRepos } from "../github";
 import { showProblem } from "../messages";
-import { createWorkspace, getStoredWiki, getWikiDirectory, listWikis, removeWiki } from "../store";
-import { cloneWiki, getStatus } from "../wiki";
-import { useAccount } from "../workspace";
+import { addWiki, getStoredWiki, getWikiDirectory, listWikis } from "../store";
+import { cloneWiki, getStatus, isWikiDownloaded, type RunGit } from "../wiki";
+import { getGitPath, useAccount } from "../workspace";
 
 export type StoreContext = {
   log: vscode.LogOutputChannel;
@@ -27,12 +26,12 @@ const newWindowButton: vscode.QuickInputButton = {
 export default async function openWiki(context: StoreContext) {
   const choice = await chooseWiki(context);
   if (choice) {
-    await openWikiByName(context, choice.name, choice.newWindow);
+    await openWikiByName(context, choice.name, { newWindow: choice.newWindow });
   }
 }
 
 /** Shows the wikis on this computer right away, while the ones on GitHub load. */
-async function chooseWiki({ storePath }: StoreContext) {
+async function chooseWiki({ log, storePath }: StoreContext) {
   const stored = await listWikis(storePath);
   if (stored.length === 0 && !(await getSession({ createIfNone: true }))) {
     return;
@@ -56,8 +55,10 @@ async function chooseWiki({ storePath }: StoreContext) {
   picker.title = "Open Wiki";
 
   let isClosed = false;
-  const showRemote = (items: Item[]) => {
+  const showRemote = (remote: Item[]) => {
     if (!isClosed) {
+      // What the user typed while the list loaded would hide these.
+      const items = remote.map((item) => ({ ...item, alwaysShow: item.action !== undefined }));
       const [active] = picker.activeItems;
       const separator = { kind: vscode.QuickPickItemKind.Separator, label: "On GitHub" };
       picker.items = local.length > 0 ? [...local, separator, ...items] : items;
@@ -97,6 +98,7 @@ async function chooseWiki({ storePath }: StoreContext) {
             ],
       );
     } catch (error) {
+      log.warn(`Couldn't load the repositories: ${error instanceof Error ? error.message : error}`);
       const isSignInProblem = (error as { status?: number }).status === 401;
       showRemote([
         isSignInProblem
@@ -146,12 +148,19 @@ async function chooseWiki({ storePath }: StoreContext) {
   });
 }
 
-export async function openWikiByName(context: StoreContext, name: string, newWindow = false) {
+type OpenOptions = {
+  newWindow?: boolean;
+  /** Downloads the wiki again, and replaces the one on this computer once that worked. */
+  replace?: boolean;
+};
+
+export async function openWikiByName(context: StoreContext, name: string, options: OpenOptions = {}) {
   const { log, setNewWiki, storePath } = context;
+  const { newWindow = false, replace = false } = options;
   try {
-    let workspacePath = (await getStoredWiki(storePath, name))?.workspacePath;
+    let workspacePath = replace ? undefined : (await getStoredWiki(storePath, name))?.workspacePath;
     if (!workspacePath) {
-      workspacePath = await downloadWiki(storePath, name, log);
+      workspacePath = await downloadWiki(storePath, name, log, replace);
       await setNewWiki(name);
       await vscode.commands.executeCommand("wikiman.refreshWikis");
     }
@@ -161,16 +170,17 @@ export async function openWikiByName(context: StoreContext, name: string, newWin
   } catch (error) {
     await showProblem({
       action: "download the wiki",
+      // A wiki that was here before had pages, so GitHub not finding it means something else.
+      directory: replace ? getWikiDirectory(storePath, name) : undefined,
       error,
       name,
-      retry: () => openWikiByName(context, name, newWindow),
+      retry: () => openWikiByName(context, name, options),
     });
   }
 }
 
 /** Downloads before anything opens, so a failure leaves the user where they were. */
-async function downloadWiki(storePath: string, name: string, log: vscode.LogOutputChannel) {
-  const directory = getWikiDirectory(storePath, name);
+async function downloadWiki(storePath: string, name: string, log: vscode.LogOutputChannel, replace: boolean) {
   return vscode.window.withProgress(
     { cancellable: true, location: vscode.ProgressLocation.Notification, title: `Downloading the wiki of ${name}` },
     async (progress, token) => {
@@ -181,29 +191,34 @@ async function downloadWiki(storePath: string, name: string, log: vscode.LogOutp
         progress.report({ increment: percent - reported });
         reported = percent;
       };
-      // An interrupted download can leave files behind.
-      await removeWiki(storePath, name);
-      await vscode.workspace.fs.createDirectory(vscode.Uri.file(directory));
-      try {
-        await useAccount(log, (options) =>
-          cloneWiki(directory, name, { ...options, onProgress, signal: controller.signal }),
-        );
-        return await createWorkspace(storePath, name);
-      } catch (error) {
-        await removeWiki(storePath, name);
-        throw error;
-      }
+      return addWiki(
+        storePath,
+        name,
+        (directory) =>
+          useAccount(log, (options) =>
+            cloneWiki(directory, name, { ...options, onProgress, signal: controller.signal }),
+          ),
+        replace,
+      );
     },
   );
 }
 
+/** Runs Git in a wiki that isn't open. */
+export async function getLocalGit(directory: string): Promise<RunGit> {
+  const path = await getGitPath();
+  return (args, options) => runGit(args, { directory, path, ...options });
+}
+
 /** Counts what would be lost by deleting a wiki. Undefined means that it could not be read. */
 export async function countChanges(directory: string) {
-  if (!fs.existsSync(path.join(directory, ".git"))) {
-    return 0;
+  if (!isWikiDownloaded(directory)) {
+    // Nothing can be compared yet, so only an empty folder has nothing to lose.
+    const files = await fs.readdir(directory).catch(() => []);
+    return files.some((file) => file !== ".git") ? undefined : 0;
   }
   try {
-    const { ahead, changes } = await getStatus((args) => runGit(args, { directory }));
+    const { ahead, changes } = await getStatus(await getLocalGit(directory));
     return changes.length || (ahead > 0 ? 1 : 0);
   } catch {
     return undefined;

@@ -4,18 +4,13 @@ Wikiman is a Visual Studio Code extension that downloads a GitHub repository's w
 
 ## Commands
 
-- `just setup`: Install packages.
-- `just install`: Install packages from the frozen lockfile.
+- `just setup`: Install packages from the frozen lockfile.
 - `just start`: Build the extension and open it in an Extension Development Host with `code`.
 - `just build`: Bundle the extension into `out/extension.js` with a source map.
-- `just pack`: Bundle the extension without a source map and package it as `extension.vsix` with vsce.
+- `just package`: Bundle the extension without a source map and package it as `extension.vsix` with vsce.
 - `just check`: Lint, format, and type check with Bun.
 - `just test`: Run the tests in `tests/`, which use local Git repositories and need no VS Code host.
 - `just secure`: Check for leaked secrets, vulnerable packages, and unsafe workflows and code. Needs Docker and uv.
-
-## Stack
-
-TypeScript on the VS Code Extension API with Octokit, bundled by esbuild, packaged by vsce, and managed with Bun.
 
 ## Rules
 

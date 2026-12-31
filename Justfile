@@ -5,9 +5,7 @@ set dotenv-override
 environment := ""
 dotenv_file := if environment == "" { ".env" } else { ".env." + environment }
 
-setup: install
-
-install:
+setup:
     bun install --frozen-lockfile
 
 start: build
@@ -16,7 +14,7 @@ start: build
 build:
     bun run vscode:prepublish --sourcemap
 
-pack:
+package:
     bun x vsce pack --no-dependencies --out extension.vsix
 
 check:

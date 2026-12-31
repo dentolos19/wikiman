@@ -15,7 +15,6 @@ Desktop.ini
 Justfile
 PRODUCT.md
 Thumbs.db
-banner.png
 bun.lock
 docs/**
 node_modules/

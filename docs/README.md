@@ -11,7 +11,7 @@ Write documentation for the next agent or engineer. Keep each file short, factua
 
 ## Root Files
 
-- [`README.md`](../README.md): The public overview for humans and the Visual Studio Marketplace page. Links to the other documents instead of repeating them, and its Setup section is the canonical quick start.
+- [`README.md`](../README.md): The public overview for humans and the Visual Studio Marketplace page. Links to the other documents instead of repeating them, and its Development section is the canonical quick start.
 - [`AGENTS.md`](../AGENTS.md): The index. Holds general instructions, commands, and links to the other documents. Read first, so keep it brief.
 - [`PRODUCT.md`](../PRODUCT.md): What is being built and why. Covers the purpose, users, core features, and scope, including what is out of scope.
 - [`DESIGN.md`](../DESIGN.md): How it should look and feel. Covers the native VS Code components the extension uses and its branding.
@@ -29,6 +29,7 @@ Use these exact top-level headings:
 ```text
 docs/
 |-- README.md
+|-- banner.png
 |-- decisions/
 |   `-- 0001-<title>.md
 |-- guides/
@@ -37,8 +38,9 @@ docs/
     `-- <yyyy-mm-dd>-<title>.md
 ```
 
+- `banner.png`: The banner at the top of the main `README.md`.
 - `decisions/`: Architecture decision records. One decision per file, numbered in order with kebab-case titles.
-- `guides/`: How-to documents for recurring tasks, such as setup, deployment, and runbooks. Title each with a Title Case `#` heading, and do not repeat the README Setup section.
+- `guides/`: How-to documents for recurring tasks, such as setup, deployment, and runbooks. Title each with a Title Case `#` heading, and do not repeat the README Development section.
 - `plans/`: Specs and plans for work in progress. Delete when the work lands; record any lasting choice as a decision.
 
 ## Decisions

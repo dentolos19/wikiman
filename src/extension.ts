@@ -1,16 +1,16 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { deletePage, discardPage, newPage, openPageOnGitHub, renamePage } from "./commands/manage-pages";
+import { deletePage, discardPage, newPage, openPageOnline, renamePage } from "./commands/manage-pages";
 import openWiki, { openWikiByName, type StoreContext } from "./commands/open-wiki";
 import { cancelPublish, chooseSide, downloadOpenWiki, getLatestChanges, publishWiki } from "./commands/publish-wiki";
 import { removeAllWikis, removeStoredWiki } from "./commands/remove-wiki";
+import { getWikiPage } from "./hosts";
 import { registerLinks } from "./links";
 import { openAddress } from "./messages";
 import { isHomePage } from "./pages";
 import { findOpenWiki, getWikiDirectory, type StoredWiki } from "./store";
 import { type PageEntry, PagesView } from "./views/pages";
 import { WikisView } from "./views/wikis";
-import { getWikiPage } from "./wiki";
 import { OpenWiki } from "./workspace";
 
 const newWikiKey = "newWiki";
@@ -39,6 +39,7 @@ export async function activate(context: vscode.ExtensionContext) {
   register("refreshWikis", () => wikis.refresh());
   register("openStoredWiki", ({ name }: StoredWiki) => openWikiByName(store, name));
   register("openStoredWikiInNewWindow", ({ name }: StoredWiki) => openWikiByName(store, name, { newWindow: true }));
+  // These names are from before other hosts, and keyboard shortcuts can use them.
   register("openStoredWikiOnGitHub", ({ name }: StoredWiki) => openAddress(getWikiPage(name)));
   register("downloadWikiAgain", (wiki: StoredWiki) => removeStoredWiki(store, wiki, true));
   register("removeWiki", (wiki: StoredWiki) => removeStoredWiki(store, wiki));
@@ -81,7 +82,7 @@ export async function activate(context: vscode.ExtensionContext) {
   registerPage("comparePage", (entry) => pages.compare(entry));
   registerPage("deletePage", ({ change, file }) => change?.kind !== "deleted" && deletePage(wiki, file));
   registerPage("discardPage", ({ change }) => change && discardPage(wiki, change));
-  registerPage("openPageOnGitHub", ({ file }) => openPageOnGitHub(wiki, file));
+  registerPage("openPageOnGitHub", ({ file }) => openPageOnline(wiki, file));
   registerPage("renamePage", ({ change, file }) => change?.kind !== "deleted" && renamePage(wiki, file));
 
   await vscode.commands.executeCommand("setContext", "wikiman.isOpen", true);

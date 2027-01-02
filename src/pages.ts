@@ -18,9 +18,14 @@ export function isPage(file: string) {
   return pageExtensions.has(path.extname(file).toLowerCase());
 }
 
-/** GitHub ignores folders in page addresses, and shows hyphens as spaces. */
+/** The page's name without its folder, where hyphens stand for spaces. */
 export function getPageName(file: string) {
   return path.basename(file, path.extname(file));
+}
+
+/** The page's name with its folder, which is its address on hosts that have folders. */
+export function getPagePath(file: string) {
+  return file.slice(0, file.length - path.extname(file).length);
 }
 
 export function getPageTitle(file: string) {
@@ -51,11 +56,29 @@ export function comparePages(a: string, b: string) {
 }
 
 export function getPageFile(title: string) {
-  return `${title.trim().replace(/\s+/g, "-")}.md`;
+  return `${title
+    .trim()
+    .replace(/\s*\/\s*/g, "/")
+    .replace(/\s+/g, "-")}.md`;
 }
 
-/** Returns what is wrong with a new title. `files` leaves out the page that is being renamed. */
-export function checkPageTitle(title: string, files: string[]) {
+/**
+ * Returns what is wrong with a new title. `files` leaves out the page that is being renamed. With folders, a slash puts
+ * the page in one, and pages in different ones can share a name.
+ */
+export function checkPageTitle(title: string, files: string[], hasFolders = false) {
+  const problem = (hasFolders ? title.split("/") : [title]).map(checkName).find(Boolean);
+  if (problem) {
+    return problem;
+  }
+  const getKey = (file: string) => toKey(hasFolders ? getPagePath(file) : getPageName(file));
+  const key = getKey(getPageFile(title));
+  if (files.some((file) => isPage(file) && getKey(file) === key)) {
+    return `There is already a page called ${getPagePath(getPageFile(title)).replace(/-/g, " ")}.`;
+  }
+}
+
+function checkName(title: string) {
   const name = getPageName(getPageFile(title));
   if (!title.trim()) {
     return "Enter a title.";
@@ -73,9 +96,6 @@ export function checkPageTitle(title: string, files: string[]) {
   if (Buffer.byteLength(name) > 200) {
     return "This title is too long.";
   }
-  if (files.some((file) => isPage(file) && toKey(getPageName(file)) === toKey(name))) {
-    return `There is already a page called ${name.replace(/-/g, " ")}.`;
-  }
 }
 
 function toKey(name: string) {
@@ -84,19 +104,31 @@ function toKey(name: string) {
 
 function decode(target: string) {
   try {
-    return decodeURIComponent(target);
+    // A written-out slash isn't a folder, and replacing it as one would break the link.
+    return decodeURIComponent(target.replace(/%2f/gi, "%252F"));
   } catch {
     return target;
   }
 }
 
-/** Finds the page that a link points to. */
-export function findPage(target: string, files: string[]) {
+/** Finds the page that a link points to. `source` is the page with the link, on hosts that have folders. */
+export function findPage(target: string, files: string[], source?: string) {
   const [name] = target.split("#");
-  const key = toKey(decode(name).replace(/^\.?\//, ""));
-  return files.find(
-    (file) => isPage(file) && (toKey(getPageName(file)) === key || toKey(path.posix.basename(file)) === key),
-  );
+  if (source === undefined) {
+    const key = toKey(decode(name).replace(/^\.?\//, ""));
+    return files.find(
+      (file) => isPage(file) && (toKey(getPageName(file)) === key || toKey(path.posix.basename(file)) === key),
+    );
+  }
+  const key = toKey(getLinkPath(name, source));
+  return files.find((file) => isPage(file) && (toKey(getPagePath(file)) === key || toKey(file) === key));
+}
+
+/** GitLab counts from the page for files and for links that start with a period, and from the top for the rest. */
+export function getLinkPath(target: string, source: string) {
+  const name = decode(target);
+  const isRelative = name.startsWith(".") || (!name.startsWith("/") && path.posix.extname(name) !== "");
+  return path.posix.join(isRelative ? path.posix.dirname(source) : "", name).replace(/^\/+/, "");
 }
 
 export type WikiLink = { end: number; start: number; target: string };
@@ -115,40 +147,40 @@ export function findWikiLinks(text: string): WikiLink[] {
   });
 }
 
-/** Finds every link to a page, with the text that should replace each target. */
-export function findRenamedLinks(text: string, file: string, newFile: string, wikiPage: string) {
+/** Finds every link to a page that gets another name in the same folder, with what should replace each target. */
+export function findRenamedLinks(text: string, file: string, newFile: string, wikiPage: string, source?: string) {
   const newName = getPageName(newFile);
   const edits = findWikiLinks(text)
-    .filter(({ target }) => findPage(target, [file]))
+    .filter(({ target }) => findPage(target, [file], source))
     .map(({ end, start, target }) => {
-      const [name, anchor] = split(target);
-      // Keep the way the link was written, so its visible text matches the new title.
-      return { end, start, text: (/\s/.test(name) || !name.includes("-") ? getPageTitle(newFile) : newName) + anchor };
+      const [folder, name, anchor] = split(target);
+      // Keep the way the link was written, so its visible text matches the new title. GitLab only takes names.
+      const isTitle = source === undefined && (/\s/.test(name) || !name.includes("-"));
+      return { end, start, text: folder + (isTitle ? getPageTitle(newFile) : newName) + anchor };
     });
 
   for (const { 1: opening, 2: target, index } of hideCode(text).matchAll(markdownLinkPattern)) {
-    const base = target.toLowerCase().startsWith(`${wikiPage.toLowerCase()}/`)
-      ? target.slice(0, wikiPage.length + 1)
-      : "";
-    const [name, anchor] = split(target.slice(base.length));
-    if (/^[a-z][\w+.-]*:/i.test(name) || !name || !findPage(name, [file])) {
+    const base = target.toLowerCase().startsWith(`${wikiPage.toLowerCase()}/`) ? target.slice(0, wikiPage.length) : "";
+    const link = target.slice(base.length);
+    const [folder, name, anchor] = split(link);
+    if (/^[a-z][\w+.-]*:/i.test(link) || !name || !findPage(link, [file], source)) {
       continue;
     }
     const start = index + opening.length;
-    const prefix = /^\.?\//.exec(name)?.[0] ?? "";
     const extension = isPage(name) ? path.extname(newFile) : "";
     edits.push({
       end: start + target.length,
       start,
-      text: base + prefix + encodeURIComponent(newName) + extension + anchor,
+      text: base + folder + encodeURIComponent(newName) + extension + anchor,
     });
   }
   return edits;
 }
 
+/** Splits a link into its folder, with the slash, its page, and its heading. */
 function split(target: string) {
-  const index = target.indexOf("#");
-  return index < 0 ? [target, ""] : [target.slice(0, index), target.slice(index)];
+  const [, folder = "", name = "", anchor = ""] = /^([^#]*\/)?([^#]*)(.*)$/s.exec(target) ?? [];
+  return [folder, name, anchor];
 }
 
 /** A commit message in the style that GitHub uses for its own page edits. */

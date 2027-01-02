@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { getHost } from "../hosts";
 import { count } from "../messages";
 import { comparePages, getPageTitle, isHomePage, isPage, isSpecialPage } from "../pages";
 import { type Change, showPublished } from "../wiki";
@@ -96,6 +97,7 @@ export class PagesView implements vscode.TreeDataProvider<PageEntry>, vscode.Dis
   }
 
   update() {
+    const { label } = getHost(this.wiki.name);
     const { conflicts, hasFailed, isBusy, isOffline, pending, progress, status } = this.wiki;
     const setContext = (key: string, value: boolean) =>
       vscode.commands.executeCommand("setContext", `wikiman.${key}`, value);
@@ -109,7 +111,7 @@ export class PagesView implements vscode.TreeDataProvider<PageEntry>, vscode.Dis
 
     const { statusBarItem } = this;
     statusBarItem.command = isBusy ? undefined : "wikiman.publishWiki";
-    statusBarItem.tooltip = `Publish ${this.wiki.name} to GitHub`;
+    statusBarItem.tooltip = `Publish ${this.wiki.name} to ${label}`;
     if (isBusy) {
       statusBarItem.text = `$(sync~spin) ${progress}...`;
       statusBarItem.tooltip = `Working on ${this.wiki.name}`;
@@ -132,18 +134,18 @@ export class PagesView implements vscode.TreeDataProvider<PageEntry>, vscode.Dis
           : "Every conflict is resolved. Publish to finish.";
       }
       if (isOffline) {
-        return "Can't reach GitHub. You can keep editing and publish later.";
+        return `Can't reach ${label}. You can keep editing and publish later.`;
       }
       if (status && status.behind > 0) {
         return status.changes.length > 0
-          ? "GitHub has newer versions of these pages. Publish to combine them with yours."
-          : "GitHub has newer versions of these pages.";
+          ? `${label} has newer versions of these pages. Publish to combine them with yours.`
+          : `${label} has newer versions of these pages.`;
       }
       return undefined;
     }
   }
 
-  /** Shows a change next to the version on GitHub. */
+  /** Shows a change next to the published version. */
   async compare({ change, file }: PageEntry) {
     const published = vscode.Uri.from({
       path: `/${change?.oldFile ?? file}`,
@@ -159,7 +161,7 @@ export class PagesView implements vscode.TreeDataProvider<PageEntry>, vscode.Dis
       "vscode.diff",
       published,
       this.wiki.getUri(file),
-      `${getPageTitle(file)} (GitHub ↔ Yours)`,
+      `${getPageTitle(file)} (${getHost(this.wiki.name).label} ↔ Yours)`,
     );
   }
 

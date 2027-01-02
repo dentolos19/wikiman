@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import * as vscode from "vscode";
 import { countChanges } from "../commands/open-wiki";
 import { listWikis, type StoredWiki } from "../store";
@@ -23,14 +24,16 @@ export class WikisView implements vscode.TreeDataProvider<StoredWiki>, vscode.Di
 
   async getTreeItem(wiki: StoredWiki) {
     const { directory, name } = wiki;
-    const [owner, repo] = name.split("/");
+    const repo = path.posix.basename(name);
     const isOpen = name === this.openName;
     // The open wiki shows its changes in its own view.
     const changes = isOpen ? 0 : await countChanges(directory);
     const item = new vscode.TreeItem(repo);
     item.id = name;
     item.contextValue = isOpen ? "openWiki" : "wiki";
-    item.description = [owner, isOpen && "Open", changes && `${changes} unpublished`].filter(Boolean).join(" · ");
+    item.description = [path.posix.dirname(name), isOpen && "Open", changes && `${changes} unpublished`]
+      .filter(Boolean)
+      .join(" · ");
     item.accessibilityInformation = { label: `${repo}, ${item.description}` };
     item.iconPath = new vscode.ThemeIcon("book");
     item.tooltip = `${name}\n${directory}`;

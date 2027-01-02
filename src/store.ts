@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isRepoName, isWikiDownloaded } from "./wiki";
+import { isRepoName } from "./hosts";
+import { isWikiDownloaded } from "./wiki";
 
 /** Repository owners can't start with a period, so these folders never look like a wiki. */
 const temporaryPrefix = ".temporary-";
 
-/** A wiki on this computer, kept in `<store>/<owner>/<repository>`. */
+/** A wiki on this computer, kept in `<store>/<owner>/<repository>`, or in `<store>/<domain>/<group>+<project>`. */
 export type StoredWiki = {
   directory: string;
   name: string;
@@ -18,7 +19,14 @@ function getBasePath(storePath: string, name: string) {
   if (!isRepoName(name)) {
     throw new Error(`Invalid repository name: ${name}`);
   }
-  return path.join(storePath, ...name.split("/"));
+  // Groups can be inside of groups, and one folder for all of them keeps a wiki from ending up inside of another.
+  const [owner, ...rest] = name.split("/");
+  return path.join(storePath, owner, rest.join("+"));
+}
+
+/** Names can't have a plus, so this finds the same name again. */
+function getName(owner: string, folder = "") {
+  return `${owner}/${folder.replaceAll("+", "/")}`;
 }
 
 export function getWikiDirectory(storePath: string, name: string) {
@@ -29,7 +37,7 @@ export function getWikiDirectory(storePath: string, name: string) {
 export async function findOpenWiki(storePath: string, folder: string) {
   const [store, directory] = await Promise.all([storePath, folder].map((item) => fs.realpath(item).catch(() => item)));
   const [owner, repo, last, ...rest] = path.relative(store, directory).split(path.sep);
-  const name = `${owner}/${repo}`;
+  const name = getName(owner, repo);
   return last === "wiki" && rest.length === 0 && isRepoName(name) ? name : undefined;
 }
 
@@ -46,7 +54,7 @@ export async function listWikis(storePath: string) {
   const wikis: StoredWiki[] = [];
   for (const owner of await getFolders(storePath)) {
     for (const repo of await getFolders(path.join(storePath, owner))) {
-      const name = `${owner}/${repo}`;
+      const name = getName(owner, repo);
       const wiki = isRepoName(name) ? await getStoredWiki(storePath, name) : undefined;
       if (wiki) {
         wikis.push(wiki);
@@ -62,7 +70,7 @@ async function getFolders(directory: string) {
 }
 
 async function createWorkspace(basePath: string, name: string) {
-  const title = `${name.split("/")[1]} wiki`;
+  const title = `${path.posix.basename(name)} wiki`;
   // VS Code names the window and its recent items after this file.
   const workspacePath = path.join(basePath, `${title}.code-workspace`);
   await fs.writeFile(

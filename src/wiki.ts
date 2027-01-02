@@ -3,11 +3,8 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { GitError, type GitOptions, runGit } from "./git";
+import { getWikiRemote, parseWikiRemote } from "./hosts";
 import { comparePages, isPage } from "./pages";
-
-const repoNamePattern = /^\w[\w-]*\/(?!\.{1,2}$)[\w.-]+$/;
-const remotePattern =
-  /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])(.+?)\.wiki(?:\.git)?\/?$/i;
 
 // Wikis can be open for anyone to edit. Hidden files configure editors and extensions, which can run code once the
 // workspace is trusted, so they stay in Git but never reach the disk.
@@ -16,32 +13,14 @@ const sparsePatterns = ["/*", "!.*", ".gitattributes", ".gitignore", ""].join("\
 /** Git knows this tree in every repository. */
 const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-const mergeMessage = "Merged the latest changes from GitHub";
-
-/** Checks a name before it becomes a path or an address. */
-export function isRepoName(name: unknown): name is string {
-  return typeof name === "string" && repoNamePattern.test(name);
-}
-
-export function parseWikiRemote(url: string) {
-  const name = remotePattern.exec(url.trim())?.[1];
-  return isRepoName(name) ? name : undefined;
-}
-
-export function getWikiRemote(name: string) {
-  return `https://github.com/${name}.wiki.git`;
-}
-
-export function getWikiPage(name: string) {
-  return `https://github.com/${name}/wiki`;
-}
+const mergeMessage = "Merged the latest changes";
 
 /** Runs Git in a wiki. The options override the ones that every command shares, such as the log. */
 export type RunGit = (args: string[], options?: GitOptions) => Promise<string>;
 
 export type Change = {
   /** Set when a conflict has no text to choose from, so the user has to pick a side. */
-  choice?: "deletedHere" | "deletedOnGitHub" | "notText";
+  choice?: "deletedHere" | "deletedThere" | "notText";
   file: string;
   kind: "conflict" | "deleted" | "modified" | "new" | "renamed";
   /** The name before a rename. */
@@ -49,12 +28,12 @@ export type Change = {
 };
 
 export type WikiStatus = {
-  /** Commits that GitHub does not have. */
+  /** Commits that were never published. */
   ahead: number;
-  /** Commits that only GitHub has, as of the last fetch, or at least one when its history was replaced. */
+  /** Commits that only the website has, as of the last fetch, or at least one when its history was replaced. */
   behind: number;
   branch: string;
-  /** What publishing would change on GitHub, whether it is committed or not. */
+  /** What publishing would change, whether it is committed or not. */
   changes: Change[];
   files: string[];
   merging: boolean;
@@ -176,7 +155,7 @@ async function getNameKey(git: RunGit) {
   };
 }
 
-/** Stops before two pages would overwrite each other on the disk, and then on GitHub. */
+/** Stops before two pages would overwrite each other on the disk, and then on the website. */
 async function checkNames(git: RunGit, files: string[]) {
   const getKey = await getNameKey(git);
   const names = new Map<string, string>();
@@ -189,7 +168,7 @@ async function checkNames(git: RunGit, files: string[]) {
   }
 }
 
-/** Finds the version that local work started from, even when GitHub's history was replaced since. */
+/** Finds the version that local work started from, even when the published history was replaced since. */
 async function getFork(git: RunGit, upstream: string) {
   const find = (...args: string[]) =>
     git(["merge-base", ...args]).then(
@@ -213,7 +192,7 @@ export async function getStatus(git: RunGit): Promise<WikiStatus> {
     has(git, "MERGE_HEAD"),
   ]);
 
-  // Compare with what GitHub has, or during a merge, with what GitHub is about to have.
+  // Compare with what is published, or during a merge, with what is about to be.
   let base = hasHead && hasUpstream ? "HEAD" : emptyTree;
   let ahead = 0;
   let behind = 0;
@@ -226,7 +205,7 @@ export async function getStatus(git: RunGit): Promise<WikiStatus> {
     ]);
     base = merging ? "MERGE_HEAD" : fork || base;
   } else if (hasHead) {
-    // The first pages of an empty wiki, when the window closed before they reached GitHub.
+    // The first pages of an empty wiki, when the window closed before they were published.
     ahead = Number(await git(["rev-list", "--count", "HEAD"]));
   }
 
@@ -274,7 +253,7 @@ export async function getStatus(git: RunGit): Promise<WikiStatus> {
     if (!sides.includes("2")) {
       changes.set(file, { choice: "deletedHere", file, kind: "conflict" });
     } else if (!sides.includes("3")) {
-      changes.set(file, { choice: "deletedOnGitHub", file, kind: "conflict" });
+      changes.set(file, { choice: "deletedThere", file, kind: "conflict" });
     }
   }
 
@@ -331,8 +310,8 @@ export async function getConflicts(directory: string, { changes }: WikiStatus) {
 }
 
 /** Settles a conflict by keeping one whole side. */
-export async function resolveConflict(git: RunGit, { choice, file }: Change, side: "github" | "mine") {
-  const deleted = choice === (side === "mine" ? "deletedHere" : "deletedOnGitHub");
+export async function resolveConflict(git: RunGit, { choice, file }: Change, side: "mine" | "theirs") {
+  const deleted = choice === (side === "mine" ? "deletedHere" : "deletedThere");
   if (deleted) {
     await git(["rm", "--force", "--quiet", "--", file]);
     return;
@@ -358,7 +337,7 @@ async function settleRenames(git: RunGit) {
   }
 }
 
-/** Turns commits that GitHub does not have back into plain changes, so they can still be edited or discarded. */
+/** Turns commits that were never published back into plain changes, so they can still be edited or discarded. */
 async function undoCommits(git: RunGit, head = "") {
   const { branch } = await getStatus(git);
   const upstream = `refs/remotes/origin/${branch}`;
@@ -385,20 +364,20 @@ export async function stageRename(git: RunGit, file: string, newFile: string) {
   }
 }
 
-/** Returns a page to the version on GitHub. */
+/** Returns a page to its published version. */
 export async function discardChange(git: RunGit, { file }: Change) {
   const { branch, merging } = await getStatus(git);
   const base = merging ? "MERGE_HEAD" : (await getFork(git, `refs/remotes/origin/${branch}`)).fork || "HEAD";
   await git(["checkout", base, "--", file]);
 }
 
-/** Reads a page as GitHub has it. A link in a page can make this address, so only accept a revision of GitHub's. */
+/** Reads a page as it was published. A link in a page can make this address, so only accept a published revision. */
 export async function showPublished(git: RunGit, revision: string, file: string) {
   // Git would read anything else as an option, such as one that writes a file.
   return revision.startsWith("refs/remotes/origin/") ? git(["show", `${revision}:${file}`]).catch(() => "") : "";
 }
 
-/** Brings in what others changed on GitHub, and reports how that went. */
+/** Brings in what others published, and reports how that went. */
 export async function pullChanges(git: RunGit): Promise<"blocked" | "conflict" | "current" | "updated"> {
   await git(["fetch", "--no-recurse-submodules", "origin"]);
   const { ahead, behind, branch, merging } = await getStatus(git);
@@ -413,7 +392,7 @@ export async function pullChanges(git: RunGit): Promise<"blocked" | "conflict" |
 
   const upstream = `refs/remotes/origin/${branch}`;
   const { fork, isReplaced } = await getFork(git, upstream);
-  // The window closed after publishing as a single commit, so GitHub already has exactly these pages.
+  // The window closed after publishing as a single commit, so exactly these pages are already published.
   if (isReplaced && (await git(["write-tree"])) === (await git(["rev-parse", `${upstream}^{tree}`]))) {
     await git(["reset", "--quiet", "--soft", upstream]);
     return "updated";
@@ -467,11 +446,11 @@ async function wouldOverwrite(git: RunGit, base: string, upstream: string, isRep
 async function followNewHistory(git: RunGit, upstream: string, fork: string) {
   const head = (await git(["rev-parse", "HEAD"])).trim();
   if (!fork) {
-    throw new GitError("blocked", "The wiki's history was replaced on GitHub.");
+    throw new GitError("blocked", "The wiki's history was replaced by someone else.");
   }
   // Pages from before may be nowhere else anymore, so keep Git from cleaning them up.
   await git(["update-ref", `refs/wikiman/${head}`, head]);
-  // Commits that GitHub never had become unpublished changes again.
+  // Commits that were never published become unpublished changes again.
   await git(["reset", "--quiet", "--mixed", fork]);
   try {
     await git(["reset", "--keep", upstream]);

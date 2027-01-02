@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { getErrorKind, getGitEnvironment, runGit } from "../src/git";
 import { addWiki, findOpenWiki, getWikiDirectory, listWikis, removeWiki } from "../src/store";
-import { getWikiPage, getWikiRemote, isRepoName, parseWikiRemote } from "../src/wiki";
+import { getDomain, getWikiPage, getWikiRemote, isRepoName, parseWikiRemote } from "../src/hosts";
 
 const unsafeNames = [
   "a/b; touch pwned",
@@ -18,13 +18,28 @@ const unsafeNames = [
   "a/b/c",
   "a\\b",
   "a",
+  "gitlab.com/a",
+  "gitlab.com/a/..",
+  "gitlab.com/../b",
+  "gitlab.com/a/b+c",
+  "gitlab.com:8080/a/b",
+  "-gitlab.com/a/b",
+  "sam@gitlab.com/a/b",
+  "github.com/a/b",
   "",
   undefined,
   ["a/b"],
 ];
 
-test("accepts the repository names that GitHub uses", () => {
-  for (const name of ["dentolos19/wikiman", "some-org/my.repo_1", "user_corp/.github", "user/..config"]) {
+test("accepts the repository names that GitHub and GitLab use", () => {
+  for (const name of [
+    "dentolos19/wikiman",
+    "some-org/my.repo_1",
+    "user_corp/.github",
+    "user/..config",
+    "gitlab.com/group/project",
+    "git.example.com/group/sub-group/my.project_1",
+  ]) {
     expect(isRepoName(name)).toBe(true);
   }
 });
@@ -35,7 +50,7 @@ test("rejects names that could change the command, the host, or the folder", () 
   }
 });
 
-test("reads the repository name from GitHub wiki remotes only", () => {
+test("reads the repository name from wiki remotes only", () => {
   for (const remote of [
     "https://github.com/dentolos19/wikiman.wiki.git\n",
     "https://dentolos19@github.com/dentolos19/wikiman.wiki.git",
@@ -47,18 +62,29 @@ test("reads the repository name from GitHub wiki remotes only", () => {
     expect(parseWikiRemote(remote)).toBe("dentolos19/wikiman");
   }
   for (const remote of [
-    "https://example.com/dentolos19/wikiman.wiki.git",
-    "https://github.com.example.com/dentolos19/wikiman.wiki.git",
+    "https://gitlab.com/group/sub/project.wiki.git",
+    "https://oauth2@GitLab.com/group/sub/project.wiki.git",
+    "git@gitlab.com:group/sub/project.wiki.git",
+    getWikiRemote("gitlab.com/group/sub/project"),
+  ]) {
+    expect(parseWikiRemote(remote)).toBe("gitlab.com/group/sub/project");
+  }
+  for (const remote of [
+    // A repository on GitHub can't pass for one on another host.
+    "https://github.com/gitlab.com/group/project.wiki.git",
     "https://example.com/https://github.com/dentolos19/wikiman.wiki.git",
     "https://github.com/dentolos19/wikiman.git",
     "",
   ]) {
     expect(parseWikiRemote(remote)).toBeUndefined();
   }
+  expect(parseWikiRemote("https://github.com.example.com/a/b.wiki.git")).toBe("github.com.example.com/a/b");
 });
 
 test("links to the wiki page of repositories with .wiki in their name", () => {
   expect(getWikiPage("dentolos19/wikiman")).toBe("https://github.com/dentolos19/wikiman/wiki");
+  expect(getWikiPage("git.example.com/group/project")).toBe("https://git.example.com/group/project/-/wikis");
+  expect(getDomain("git.example.com/group/project")).toBe("git.example.com");
   expect(parseWikiRemote("https://github.com/dentolos19/my.wiki-tools.wiki.git")).toBe("dentolos19/my.wiki-tools");
 });
 
@@ -90,37 +116,37 @@ test("recognizes why Git failed", () => {
   }
 });
 
-test("sends the token to GitHub only, and keeps it out of the arguments and the log", async () => {
+const credentials = { domain: "github.com", password: "secret", username: "sam" };
+
+test("sends the sign-in to its own host only, and keeps it out of the arguments and the log", async () => {
   const lines: string[] = [];
   const log = (line: string) => lines.push(line);
   const getHeader = (url: string) =>
-    runGit(["config", "--get-urlmatch", "http.extraHeader", url], { log, token: "secret" }).catch(() => "");
+    runGit(["config", "--get-urlmatch", "http.extraHeader", url], { credentials, log }).catch(() => "");
   expect((await getHeader("https://github.com/user/repo.wiki.git")).trim()).toBe(
-    `Authorization: Basic ${btoa("x-access-token:secret")}`,
+    `Authorization: Basic ${btoa("sam:secret")}`,
   );
   expect(await getHeader("https://github.com.example.com/user/repo.wiki.git")).toBe("");
   expect(await getHeader("http://github.com/user/repo.wiki.git")).toBe("");
 
-  await runGit(["clone", "--", "https://user:password@127.0.0.1:1/x.git", "x"], { log, token: "secret" }).catch(
-    () => {},
-  );
+  await runGit(["clone", "--", "https://user:password@127.0.0.1:1/x.git", "x"], { credentials, log }).catch(() => {});
   expect(lines.length).toBeGreaterThan(0);
   expect(lines.join("\n")).not.toMatch(/secret|password|Authorization/);
 });
 
-test("keeps the token out of errors and the log when something prints Git's environment", async () => {
+test("keeps the sign-in out of errors and the log when something prints Git's environment", async () => {
   const lines: string[] = [];
   const git = path.join(root, "git");
   fs.writeFileSync(git, "#!/bin/sh\nenv >&2\necho token=secret-token >&2\nexit 1\n", { mode: 0o755 });
   const error = await runGit(["fetch"], {
+    credentials: { ...credentials, password: "secret-token" },
     log: (line) => lines.push(line),
     path: git,
-    token: "secret-token",
   }).catch((reason) => reason);
   expect(error.message).toContain("Authorization: Basic ***");
   for (const text of [error.message, lines.join("\n")]) {
     expect(text).not.toContain("secret-token");
-    expect(text).not.toContain(btoa("x-access-token:secret-token"));
+    expect(text).not.toContain(btoa("sam:secret-token"));
   }
 });
 
@@ -209,6 +235,20 @@ describe("downloading into the store", () => {
     expect(leftovers()).toEqual([".temporary-new"]);
     expect((await listWikis(store)).map(({ name }) => name)).toEqual(["user/first", "user/new", "user/second"]);
   });
+});
+
+test("keeps projects in groups apart, and finds their names again", async () => {
+  const names = ["gitlab.com/group/project", "gitlab.com/group/sub/project"];
+  for (const name of names) {
+    await addWiki(store, name, async (directory) => {
+      fs.mkdirSync(path.join(directory, ".git"), { recursive: true });
+      fs.writeFileSync(path.join(directory, ".git/index"), "");
+    });
+    expect(await findOpenWiki(store, getWikiDirectory(store, name))).toBe(name);
+  }
+  expect((await listWikis(store)).map(({ name }) => name)).toEqual([...names, "user/first", "user/second"]);
+  await removeWiki(store, names[0]);
+  expect((await listWikis(store)).map(({ name }) => name)).toEqual([names[1], "user/first", "user/second"]);
 });
 
 test("never deletes outside of the store", async () => {

@@ -93,3 +93,48 @@ test("describes changes in the way GitHub does", () => {
 test("keeps page titles from becoming command links in notifications", () => {
   expect(escapeLinks("[Fix](command:evil) changed")).toBe("[Fix] (command:evil) changed");
 });
+
+test("keeps pages in different folders apart on GitLab", () => {
+  const files = ["home.md", "docs/Getting-Started.md", "docs/guides/setup.md"];
+  expect(getPageFile("docs / New Page")).toBe("docs/New-Page.md");
+  expect(checkPageTitle("Getting Started", files, true)).toBeUndefined();
+  expect(checkPageTitle("docs/getting started", files, true)).toBe(
+    "There is already a page called docs/getting started.",
+  );
+  for (const title of ["docs/", "/docs", "../docs", "docs/../../secrets", "docs/.git/x", "a\\b"]) {
+    expect(checkPageTitle(title, files, true)).toBeString();
+  }
+
+  const source = "docs/start.md";
+  for (const target of [
+    "docs/Getting-Started",
+    "/docs/getting-started#top",
+    "./Getting-Started",
+    "Getting-Started.md",
+  ]) {
+    expect(findPage(target, files, source)).toBe("docs/Getting-Started.md");
+  }
+  expect(findPage("../home", files, source)).toBe("home.md");
+  for (const target of ["Getting-Started", "setup", "../docs", "docs%2FGetting-Started", "../../home"]) {
+    expect(findPage(target, files, source)).toBeUndefined();
+  }
+});
+
+test("keeps the folder when it updates links on GitLab", () => {
+  const wikiPage = "https://gitlab.com/group/project/-/wikis";
+  const text = [
+    "[[docs/old-page]] [[Text|docs/old-page#top]] [[old-page]]",
+    "[a](docs/old-page) [b](./old-page#top) [c](old-page.md) [d](/docs/old-page.md) [e](old-page)",
+    `[f](${wikiPage}/docs/old-page) [g](${wikiPage}/old-page)`,
+  ].join("\n");
+  const updated = findRenamedLinks(text, "docs/old-page.md", "docs/New-Name.md", wikiPage, "docs/start.md")
+    .sort((a, b) => b.start - a.start)
+    .reduce((result, { end, start, text }) => result.slice(0, start) + text + result.slice(end), text);
+  expect(updated).toBe(
+    [
+      "[[docs/New-Name]] [[Text|docs/New-Name#top]] [[old-page]]",
+      "[a](docs/New-Name) [b](./New-Name#top) [c](New-Name.md) [d](/docs/New-Name.md) [e](old-page)",
+      `[f](${wikiPage}/docs/New-Name) [g](${wikiPage}/old-page)`,
+    ].join("\n"),
+  );
+});

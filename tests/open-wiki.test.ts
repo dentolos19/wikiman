@@ -1,33 +1,41 @@
-import { afterEach, beforeEach, expect, mock, setDefaultTimeout, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { StoreContext } from "../src/commands/open-wiki";
 
-type Item = { action?: string; alwaysShow?: boolean; detail?: string; kind?: number; label: string; name?: string };
+type Item = {
+  action?: () => unknown;
+  alwaysShow?: boolean;
+  detail?: string;
+  kind?: number;
+  label: string;
+  name?: string;
+};
 
 /** What the user does once the items have loaded. */
 let choose: (picker: Picker) => void;
+let copied: string[];
 let context: StoreContext;
 let gitPaths: { globalValue?: string; workspaceValue?: string };
-let isSignedIn: boolean;
 let messages: string[];
 let newWikis: string[];
 let opened: string[];
 let root: string;
-let signIns: number;
 let warnings: string[];
+
+const systemPath = process.env.PATH;
 
 setDefaultTimeout(60_000);
 
 class Picker {
-  activeItems = [];
-  items: Item[] = [];
+  activeItems: Item[] = [];
   selectedItems: Item[] = [];
   accept?: () => void;
-  hide?: () => void;
+  private onHide?: () => void;
   private isBusy = false;
+  private list: Item[] = [];
 
   set busy(value: boolean) {
     if (this.isBusy && !value) {
@@ -35,15 +43,26 @@ class Picker {
     }
     this.isBusy = value;
   }
+  get items() {
+    return this.list;
+  }
+  /** VS Code selects the first item when the list changes. */
+  set items(items: Item[]) {
+    this.list = items;
+    this.activeItems = items.filter(({ kind }) => kind === undefined).slice(0, 1);
+  }
   get labels() {
     return this.items.map(({ kind, label }) => (kind === undefined ? label : `-- ${label}`));
   }
   dispose() {}
+  get hide() {
+    return () => this.onHide?.();
+  }
   onDidAccept(accept: () => void) {
     this.accept = accept;
   }
   onDidHide(hide: () => void) {
-    this.hide = hide;
+    this.onHide = hide;
   }
   onDidTriggerItemButton() {}
   pick(label: string) {
@@ -54,18 +73,10 @@ class Picker {
 }
 
 mock.module("vscode", () => ({
-  authentication: {
-    getSession: async (_: string, __: string[], options: { createIfNone?: boolean }) => {
-      if (options.createIfNone) {
-        signIns += 1;
-      }
-      return isSignedIn ? { accessToken: "token", account: { id: "1", label: "sam" } } : undefined;
-    },
-  },
   commands: {
     executeCommand: async (command: string, uri: string) => command === "vscode.openFolder" && opened.push(uri),
   },
-  env: {},
+  env: { clipboard: { writeText: async (text: string) => copied.push(text) } },
   extensions: { getExtension: () => undefined },
   ProgressLocation: {},
   QuickPickItemKind: { Separator: -1 },
@@ -74,7 +85,10 @@ mock.module("vscode", () => ({
   window: {
     createQuickPick: () => new Picker(),
     showErrorMessage: async (message: string) => void messages.push(message),
-    showInformationMessage: async (message: string) => void messages.push(message),
+    showInformationMessage: async (message: string, button: string) => {
+      messages.push(message);
+      return button === "Copy Command" ? button : undefined;
+    },
     withProgress: (_: unknown, task: (...args: unknown[]) => unknown) =>
       task({ report: () => {} }, { onCancellationRequested: () => {} }),
   },
@@ -95,19 +109,28 @@ const repo = (name: string, options = {}) => ({
   ...options,
 });
 
-function respond(handler: (url: URL) => Response) {
-  spyOn(globalThis, "fetch").mockImplementation((async (url: string) => handler(new URL(url))) as typeof fetch);
+/** Puts a command line tool in front of the real one. It answers with the first pattern that matches its arguments. */
+function installCli(cli: string, answers: [pattern: string, output: string, code?: number][]) {
+  const cases = answers.map(([pattern, output, code = 0], index) => {
+    fs.writeFileSync(path.join(root, `bin/${cli}-${index}`), output);
+    return `${pattern}) cat "${root}/bin/${cli}-${index}" ${code ? `>&2; exit ${code}` : ""};;`;
+  });
+  fs.writeFileSync(path.join(root, "bin", cli), `#!/bin/sh\ncase "$*" in\n${cases.join("\n")}\n*) exit 1;;\nesac\n`, {
+    mode: 0o755,
+  });
 }
+
+const toLines = (items: unknown[]) => items.map((item) => JSON.stringify(item)).join("\n");
+const signedIn: [string, string] = ["auth*git-credential*get", "username=sam\npassword=secret\n"];
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "wikiman test-"));
   choose = (picker) => picker.pick("user/first");
   gitPaths = {};
-  isSignedIn = true;
+  copied = [];
   messages = [];
   newWikis = [];
   opened = [];
-  signIns = 0;
   warnings = [];
   context = {
     log: { info: () => {}, warn: (line: string) => warnings.push(line) } as never,
@@ -127,34 +150,47 @@ beforeEach(() => {
   run("-C", "seed", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "First");
   run("-C", "seed", "push", "--quiet", "origin", "HEAD");
 
-  respond(({ searchParams }) =>
-    searchParams.get("page") === "2"
-      ? Response.json([repo("user/last", { private: true })])
-      : Response.json(
-          [repo("user/first"), repo("user/old", { archived: true }), repo("user/plain", { has_wiki: false })],
-          { headers: { link: '<https://api.github.com/user/repos?per_page=100&page=2>; rel="next"' } },
-        ),
-  );
+  // Only Git stays on the path, so the tests never reach the user's own accounts.
+  fs.mkdirSync(path.join(root, "bin"));
+  const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  fs.symlinkSync(git, path.join(root, "bin/git"));
+  process.env.PATH = [path.join(root, "bin"), "/bin"].join(path.delimiter);
+  installCli("gh", [
+    signedIn,
+    [
+      "api*user/repos*",
+      toLines([
+        repo("user/first"),
+        repo("user/old", { archived: true }),
+        repo("user/plain", { has_wiki: false }),
+        repo("user/last", { private: true }),
+      ]),
+    ],
+  ]);
 });
 
 afterEach(() => {
+  process.env.PATH = systemPath;
   delete process.env.GIT_CONFIG_GLOBAL;
   delete process.env.GIT_CONFIG_NOSYSTEM;
-  mock.restore();
   fs.rmSync(root, { force: true, recursive: true });
 });
 
 const wikiPath = (name = "user/first") => path.join(context.storePath, name);
 const workspacePath = () => path.join(wikiPath(), "first wiki.code-workspace");
 
-test("lists the wikis from every page of repositories", async () => {
+test("lists the repositories that have a wiki", async () => {
+  let active: string | undefined;
   let labels: string[] = [];
   choose = (picker) => {
+    active = picker.activeItems[0]?.label;
     labels = picker.labels;
-    picker.hide?.();
+    picker.hide();
   };
   await openWiki(context);
-  expect(labels).toEqual(["user/first", "user/last"]);
+  expect(labels).toEqual(["-- On GitHub", "user/first", "user/last", "-- On GitLab", "Sign In to GitLab"]);
+  // The step to sign in shows up first, but must not stay selected.
+  expect(active).toBe("user/first");
   expect(opened).toEqual([]);
 });
 
@@ -177,7 +213,14 @@ test("opens a wiki on this computer with its unpublished changes", async () => {
     picker.pick("user/first");
   };
   await openWiki(context);
-  expect(labels).toEqual(["-- On This Computer", "user/first", "-- On GitHub", "user/last"]);
+  expect(labels).toEqual([
+    "-- On This Computer",
+    "user/first",
+    "-- On GitHub",
+    "user/last",
+    "-- On GitLab",
+    "Sign In to GitLab",
+  ]);
   expect(opened).toHaveLength(2);
   expect(newWikis).toHaveLength(1);
   expect(fs.existsSync(path.join(wikiPath(), "wiki/Draft.md"))).toBe(true);
@@ -209,22 +252,73 @@ test("runs the Git from the user's settings, never the workspace's", async () =>
   expect(messages).toEqual(["Wikiman needs Git. Install it, then try again."]);
 });
 
-test("explains a GitHub failure in the list", async () => {
-  respond(() => Response.json({ message: "Bad credentials" }, { status: 401 }));
+test("explains a failure in the list, and keeps the other hosts", async () => {
+  installCli("gh", [signedIn, ["api*", "gh: Bad credentials (HTTP 401)", 1]]);
+  installCli("glab", [signedIn, ["api*", "dial tcp: no such host", 1]]);
   let items: Item[] = [];
   choose = (picker) => {
     items = picker.items;
-    picker.hide?.();
+    picker.hide();
   };
   await openWiki(context);
   // What the user typed while the list loaded must not hide the way out.
-  expect(items).toMatchObject([{ action: "signIn", alwaysShow: true, label: "Sign In to GitHub Again" }]);
+  expect(items.filter(({ kind }) => kind === undefined)).toMatchObject([
+    { alwaysShow: true, label: "Sign In to GitHub Again" },
+    { alwaysShow: true, label: "Try GitLab Again" },
+  ]);
   expect(warnings.join()).toContain("Bad credentials");
 });
 
-test("asks to sign in once, and stops without a message when the user declines", async () => {
-  isSignedIn = false;
+test("leads to the command line tool to sign in, whether it is installed or not", async () => {
+  installCli("gh", [["--version", "gh version 2"]]);
+  choose = (picker) => picker.pick("Sign In to GitHub");
   await openWiki(context);
-  expect(signIns).toBe(1);
-  expect(messages).toEqual([]);
+  await Bun.sleep(200);
+  expect(messages).toEqual(['Run "gh auth login" in a terminal to sign in to GitHub, then try again.']);
+  expect(copied).toEqual(["gh auth login"]);
+
+  choose = (picker) => picker.pick("Sign In to GitLab");
+  await openWiki(context);
+  await Bun.sleep(200);
+  expect(messages[1]).toBe('Install the GitLab CLI and run "glab auth login" to sign in to GitLab, then try again.');
+});
+
+test("lists and downloads wikis from every GitLab that the user is signed in to", async () => {
+  const host = (host: string, options = {}) => ({ api_protocol: "https", host, token_source: "keyring", ...options });
+  const project = (name: string, options = {}) => ({
+    path_with_namespace: name,
+    visibility: "private",
+    wiki_access_level: "enabled",
+    ...options,
+  });
+  const hosts = [
+    host("gitlab.com", { token_source: "none" }),
+    host("git.example.com"),
+    host("git.example.com:8080"),
+    host("old.example.com", { api_protocol: "http" }),
+  ];
+  installCli("glab", [
+    signedIn,
+    ["auth*status*", JSON.stringify({ hosts })],
+    [
+      "api*--hostname*git.example.com*projects*",
+      toLines([project("group/sub/project"), project("group/plain", { wiki_access_level: "disabled" })]),
+    ],
+  ]);
+  fs.appendFileSync(
+    process.env.GIT_CONFIG_GLOBAL as string,
+    `[url "file://${root}/remotes/user/first.wiki.git"]\ninsteadOf = https://git.example.com/group/sub/project.wiki.git\n`,
+  );
+  const name = "git.example.com/group/sub/project";
+  let labels: string[] = [];
+  choose = (picker) => {
+    labels = picker.labels;
+    picker.pick(name);
+  };
+  await openWiki(context);
+  expect(labels.slice(-2)).toEqual(["-- On git.example.com", name]);
+  expect(warnings).toHaveLength(2);
+  const folder = wikiPath("git.example.com/group+sub+project");
+  expect(opened).toEqual([path.join(folder, "project wiki.code-workspace")]);
+  expect(fs.readFileSync(path.join(folder, "wiki/Home.md"), "utf8")).toBe("home");
 });

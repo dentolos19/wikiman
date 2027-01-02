@@ -1,6 +1,8 @@
+import * as path from "node:path";
 import * as vscode from "vscode";
 import { newPage } from "./commands/manage-pages";
-import { findPage, findWikiLinks, getPageTitle, isPage } from "./pages";
+import { getHost } from "./hosts";
+import { findPage, findWikiLinks, getLinkPath, getPagePath, getPageTitle, isPage } from "./pages";
 import type { OpenWiki } from "./workspace";
 
 /** A link that asks to create its page. Linking to a command instead would make VS Code ask to trust the wiki. */
@@ -21,23 +23,27 @@ export function registerLinks(wiki: OpenWiki) {
     pattern: new vscode.RelativePattern(wiki.directory, "**/*"),
     scheme: "file",
   };
+  const { hasFolders } = getHost(wiki.name);
   const getPages = () => (wiki.status?.files ?? []).filter(isPage);
 
   return vscode.Disposable.from(
     vscode.languages.registerDocumentLinkProvider(selector, {
       provideDocumentLinks(document) {
         const pages = getPages();
+        const source = hasFolders
+          ? path.relative(wiki.directory, document.uri.fsPath).replaceAll(path.sep, "/")
+          : undefined;
         return findWikiLinks(document.getText()).flatMap(({ end, start, target: text }) => {
           const [name] = text.split("#");
-          // Leave out links to a heading on this page, another website, and images.
-          if (!name || name.includes(":") || (/\.\w+$/.test(name) && !isPage(name))) {
+          // Leave out links to a heading on this page, another website, and images, and the table of contents.
+          if (!name || name === "_TOC_" || name.includes(":") || (/\.\w+$/.test(name) && !isPage(name))) {
             return [];
           }
-          const page = findPage(name, pages);
+          const page = findPage(name, pages, source);
           const range = new vscode.Range(document.positionAt(start), document.positionAt(end));
           const link = page
             ? new vscode.DocumentLink(range, wiki.getUri(page))
-            : new MissingPageLink(range, document.uri, name);
+            : new MissingPageLink(range, document.uri, source === undefined ? name : getLinkPath(name, source));
           link.tooltip = page ? `Open ${getPageTitle(page)}` : `Create ${name}`;
           return [link];
         });
@@ -69,7 +75,8 @@ export function registerLinks(wiki: OpenWiki) {
               const item = new vscode.CompletionItem(title, vscode.CompletionItemKind.File);
               item.detail = page;
               item.filterText = title;
-              item.insertText = title + closing;
+              // GitLab only takes names, and folders are part of them.
+              item.insertText = (hasFolders ? getPagePath(page) : title) + closing;
               item.range = range;
               item.sortText = String(index).padStart(5, "0");
               return item;

@@ -1,15 +1,8 @@
 import * as vscode from "vscode";
+import { getHost, getWikiPage } from "../hosts";
 import { openAddress, showProblem } from "../messages";
 import { describeChanges, escapeLinks, getPageTitle } from "../pages";
-import {
-  type Change,
-  cancelMerge,
-  cloneWiki,
-  getWikiPage,
-  publishChanges,
-  pullChanges,
-  resolveConflict,
-} from "../wiki";
+import { type Change, cancelMerge, cloneWiki, publishChanges, pullChanges, resolveConflict } from "../wiki";
 import type { OpenWiki } from "../workspace";
 
 const publishAnyway = "Replace History";
@@ -81,7 +74,7 @@ async function publish(wiki: OpenWiki, message: string, squash: boolean): Promis
       wiki.reach((git) => publishChanges({ directory: wiki.directory, git, message, squash })),
     );
     if (result === "published") {
-      const button = "View on GitHub";
+      const button = `View on ${getHost(wiki.name).label}`;
       if ((await vscode.window.showInformationMessage(`Published ${wiki.name}.`, button)) === button) {
         await openAddress(getWikiPage(wiki.name));
       }
@@ -92,7 +85,7 @@ async function publish(wiki: OpenWiki, message: string, squash: boolean): Promis
         await publish(wiki, message, squash);
       }
     } else if (result === "blocked") {
-      showReplacedHistory();
+      showReplacedHistory(wiki);
     }
   } catch (error) {
     await showProblem({
@@ -105,9 +98,9 @@ async function publish(wiki: OpenWiki, message: string, squash: boolean): Promis
   }
 }
 
-function showReplacedHistory() {
+function showReplacedHistory(wiki: OpenWiki) {
   vscode.window.showWarningMessage(
-    "Someone replaced the wiki's history on GitHub and changed pages that you edited. Copy your edits somewhere else, discard them here, then get the latest changes.",
+    `Someone replaced the wiki's history on ${getHost(wiki.name).label} and changed pages that you edited. Copy your edits somewhere else, discard them here, then get the latest changes.`,
   );
 }
 
@@ -126,24 +119,27 @@ async function resolveConflicts(wiki: OpenWiki) {
   await vscode.window.showTextDocument(wiki.getUri(conflict.file));
   // The view says what to do next, since longer notifications are cut off.
   const subject = wiki.conflicts.length === 1 ? getPageTitle(conflict.file) : `${wiki.conflicts.length} pages`;
-  vscode.window.showWarningMessage(escapeLinks(`${subject} changed on GitHub too. Choose what to keep.`));
+  vscode.window.showWarningMessage(
+    escapeLinks(`${subject} changed on ${getHost(wiki.name).label} too. Choose what to keep.`),
+  );
   return false;
 }
 
 /** Asks which version of a page to keep when there is no text to combine. */
 export async function chooseSide(wiki: OpenWiki, conflict: Change) {
   const title = getPageTitle(conflict.file);
-  const [message, mine, github] = {
-    deletedHere: [`You deleted ${title}, but it was changed on GitHub.`, "Delete Page", "Keep GitHub's Version"],
-    deletedOnGitHub: [`${title} was deleted on GitHub, but you changed it.`, "Keep My Version", "Delete Page"],
-    notText: [`${title} was also changed on GitHub.`, "Keep My Version", "Keep GitHub's Version"],
+  const { label } = getHost(wiki.name);
+  const [message, mine, theirs] = {
+    deletedHere: [`You deleted ${title}, but it was changed on ${label}.`, "Delete Page", `Keep ${label}'s Version`],
+    deletedThere: [`${title} was deleted on ${label}, but you changed it.`, "Keep My Version", "Delete Page"],
+    notText: [`${title} was also changed on ${label}.`, "Keep My Version", `Keep ${label}'s Version`],
   }[conflict.choice ?? "notText"];
-  const answer = await vscode.window.showWarningMessage(message, { modal: true }, mine, github);
+  const answer = await vscode.window.showWarningMessage(message, { modal: true }, mine, theirs);
   if (!answer) {
     return false;
   }
   try {
-    await resolveConflict(wiki.git, conflict, answer === mine ? "mine" : "github");
+    await resolveConflict(wiki.git, conflict, answer === mine ? "mine" : "theirs");
     return true;
   } catch (error) {
     await showProblem({
@@ -199,7 +195,7 @@ export async function getLatestChanges(wiki: OpenWiki): Promise<void> {
       await resolveConflicts(wiki);
     } else if (result === "blocked") {
       const button = "Publish Wiki";
-      const message = "GitHub has newer versions of pages that you edited. Publish your changes to combine them.";
+      const message = `${getHost(wiki.name).label} has newer versions of pages that you edited. Publish your changes to combine them.`;
       if ((await vscode.window.showWarningMessage(message, button)) === button) {
         await publishWiki(wiki);
       }

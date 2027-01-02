@@ -2,7 +2,7 @@
   "name": "wikiman",
   "displayName": "Wikiman",
   "publisher": "dentolos19",
-  "description": "Edit GitHub wikis in your editor: open one, change its pages, and publish.",
+  "description": "Edit GitHub and GitLab wikis in your editor: open one, change its pages, and publish.",
   "version": "2.0.0",
   "icon": "public/icon.png",
   "galleryBanner": {
@@ -24,6 +24,7 @@
     "documentation",
     "git",
     "github",
+    "gitlab",
     "markdown",
     "wiki"
   ],
@@ -132,7 +133,7 @@
       {
         "command": "wikiman.comparePage",
         "category": "Wikiman",
-        "title": "Compare with GitHub",
+        "title": "Compare with Published Version",
         "icon": "$(diff)"
       },
       {
@@ -143,12 +144,12 @@
       {
         "command": "wikiman.openPageOnGitHub",
         "category": "Wikiman",
-        "title": "Open on GitHub"
+        "title": "Open in Browser"
       },
       {
         "command": "wikiman.openWikiOnGitHub",
         "category": "Wikiman",
-        "title": "Open Wiki on GitHub"
+        "title": "Open Wiki in Browser"
       },
       {
         "command": "wikiman.downloadWiki",
@@ -171,7 +172,7 @@
       {
         "command": "wikiman.openStoredWikiOnGitHub",
         "category": "Wikiman",
-        "title": "Open on GitHub"
+        "title": "Open in Browser"
       },
       {
         "command": "wikiman.downloadWikiAgain",
@@ -206,7 +207,7 @@
         "wikiman.getChangesOnOpen": {
           "type": "boolean",
           "default": true,
-          "description": "Get the latest changes from GitHub when a wiki opens. Pages that you edited stay as they are."
+          "description": "Get the latest changes when a wiki opens. Pages that you edited stay as they are."
         }
       }
     },
@@ -452,7 +453,7 @@
     "viewsWelcome": [
       {
         "view": "wikiman.wikis",
-        "contents": "Choose a GitHub repository to edit its wiki here. Its pages are downloaded to this computer, and nothing changes on GitHub until you publish.\n[Open Wiki](command:wikiman.openWiki)"
+        "contents": "Choose a repository on GitHub or GitLab to edit its wiki here. Its pages are downloaded to this computer, and nothing changes online until you publish.\n[Open Wiki](command:wikiman.openWiki)"
       },
       {
         "view": "wikiman.pages",
@@ -470,9 +471,6 @@
         "when": "wikiman.isDownloaded && !wikiman.isBusy && wikiman.hasFailed"
       }
     ]
-  },
-  "dependencies": {
-    "octokit": "^3.2.2"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",

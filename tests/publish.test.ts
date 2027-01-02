@@ -491,7 +491,7 @@ describe("conflicts", () => {
     const conflicts = await getConflicts(wiki, await getStatus(git));
     expect(conflicts.map(({ file }) => file)).toEqual(["Mine.md", "Theirs.md"]);
     await resolveConflict(git, conflicts[0], "mine");
-    await resolveConflict(git, conflicts[1], "github");
+    await resolveConflict(git, conflicts[1], "theirs");
     expect(await publish("Mine")).toBe("published");
     expect(run(remote, "ls-tree", "--name-only", "master").trim().split("\n")).toEqual([
       "Home.md",
@@ -511,10 +511,10 @@ describe("conflicts", () => {
 
     const conflicts = await getConflicts(wiki, await getStatus(git));
     expect(conflicts.map(({ choice, file }) => `${choice} ${file}`)).toEqual([
-      "deletedOnGitHub Home.md",
+      "deletedThere Home.md",
       "notText map.png",
     ]);
-    await resolveConflict(git, conflicts[0], "github");
+    await resolveConflict(git, conflicts[0], "theirs");
     await resolveConflict(git, conflicts[1], "mine");
     expect(await publish("Mine")).toBe("published");
     expect(run(remote, "ls-tree", "--name-only", "master").trim().split("\n")).toEqual(["Setup.md", "map.png"]);

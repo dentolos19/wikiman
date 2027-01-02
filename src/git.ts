@@ -21,7 +21,12 @@ export class GitError extends Error {
   }
 }
 
+/** A sign-in that only reaches its own domain. */
+export type Credentials = { domain: string; password: string; username: string };
+
 export type GitOptions = {
+  /** These never reach the command line, the log, or the disk. */
+  credentials?: Credentials;
   /** Where to run. Leave it out to clone. */
   directory?: string;
   /** Used when Git has no name and email of its own. */
@@ -31,8 +36,6 @@ export type GitOptions = {
   onProgress?: (percent: number) => void;
   path?: string;
   signal?: AbortSignal;
-  /** A GitHub token. It only reaches github.com, and never the command line, the log, or the disk. */
-  token?: string;
 };
 
 /** These point Git at another repository when VS Code was started from a Git hook. */
@@ -81,7 +84,7 @@ export function getErrorKind(output: string): GitErrorKind {
 /** The environment for Git, with settings that must not show up in the process list or `.git/config`. */
 export function getGitEnvironment(
   environment: NodeJS.ProcessEnv,
-  { identity, token }: Pick<GitOptions, "identity" | "token">,
+  { credentials, identity }: Pick<GitOptions, "credentials" | "identity">,
 ) {
   const settings: [string, string][] = [
     // Give up on a connection that has stalled for 20 seconds.
@@ -92,13 +95,13 @@ export function getGitEnvironment(
   if (identity) {
     settings.push(["user.email", identity.email], ["user.name", identity.name]);
   }
-  if (token) {
-    const credentials = getCredentials(token);
+  if (credentials) {
+    const address = `https://${credentials.domain}`;
     settings.push(
-      ["http.https://github.com/.extraHeader", `Authorization: Basic ${credentials}`],
-      // Otherwise, Git erases the user's saved password when GitHub refuses the token.
+      [`http.${address}/.extraHeader`, `Authorization: Basic ${encode(credentials)}`],
+      // Otherwise, Git erases the user's saved password when the host refuses this one.
       ["credential.helper", ""],
-      ["credential.https://github.com.helper", ""],
+      [`credential.${address}.helper`, ""],
     );
   }
 
@@ -121,21 +124,21 @@ export function getGitEnvironment(
   };
 }
 
-function getCredentials(token: string) {
-  return Buffer.from(`x-access-token:${token}`).toString("base64");
+function encode({ password, username }: Credentials) {
+  return Buffer.from(`${username}:${password}`).toString("base64");
 }
 
-/** Removes passwords in addresses from the user's own Git settings, and the token, which hooks and tracing can print. */
-function hideSecrets(text: string, token?: string) {
+/** Removes passwords in addresses from the user's own Git settings, and the ones that hooks and tracing can print. */
+function hideSecrets(text: string, credentials?: Credentials) {
   const result = text.replace(/\/\/[^/@\s]+@/g, "//");
-  return token ? result.replaceAll(getCredentials(token), "***").replaceAll(token, "***") : result;
+  return credentials ? result.replaceAll(encode(credentials), "***").replaceAll(credentials.password, "***") : result;
 }
 
 /** Runs Git without a shell, and rejects with a `GitError` unless it succeeds. */
 export function runGit(args: string[], options: GitOptions = {}) {
   const { directory, input, onProgress, path = "git", signal } = options;
   const log = lookups.has(args[0]) ? undefined : options.log;
-  log?.(hideSecrets(`git ${args.join(" ")}`, options.token));
+  log?.(hideSecrets(`git ${args.join(" ")}`, options.credentials));
 
   return new Promise<string>((resolve, reject) => {
     // The folder goes through `-C`, because Windows would run a `git.exe` from the working directory.
@@ -165,7 +168,7 @@ export function runGit(args: string[], options: GitOptions = {}) {
       }
       // Git writes progress over the same line, so keep only what is left at the end of each.
       const lines = `${errors}\n${Buffer.concat(output).toString("utf8")}`.replace(/[^\n]*\r(?!\n)/g, "");
-      const message = hideSecrets(lines, options.token).trim();
+      const message = hideSecrets(lines, options.credentials).trim();
       log?.(message);
       reject(new GitError(signal?.aborted ? "cancelled" : getErrorKind(message), message));
     });

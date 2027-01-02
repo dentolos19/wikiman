@@ -24,7 +24,7 @@ async function describeLoss(wikis: StoredWiki[]) {
 }
 
 async function confirm(message: string, wikis: StoredWiki[], button: string) {
-  const detail = `${await describeLoss(wikis)} The wiki on GitHub stays as it is.`;
+  const detail = `${await describeLoss(wikis)} What is published stays as it is.`;
   return (await vscode.window.showWarningMessage(message, { detail, modal: true }, button)) === button;
 }
 

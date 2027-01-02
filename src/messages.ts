@@ -1,8 +1,9 @@
 import * as vscode from "vscode";
+import { getCredentials, isInstalled } from "./accounts";
 import { GitError } from "./git";
-import { getSession } from "./github";
+import { getDomain, getHost, getWikiPage, type Host } from "./hosts";
 import { escapeLinks } from "./pages";
-import { getWikiPage, unlockWiki } from "./wiki";
+import { unlockWiki } from "./wiki";
 
 type Problem = {
   /** What could not be done, such as `publish the wiki`. */
@@ -20,6 +21,32 @@ export async function openAddress(address: string) {
   await vscode.env.openExternal(vscode.Uri.parse(address, true));
 }
 
+type Step = [message: string, button: string, onSelect: () => unknown];
+
+/** Leads to the host's own command line tool, since Wikiman never signs in by itself. */
+async function getSignInStep(host: Host, action: string): Promise<Step> {
+  const { cli, cliPage, label } = host;
+  const command = `${cli} auth login`;
+  return (await isInstalled(host))
+    ? [
+        `Run "${command}" in a terminal to ${action}, then try again.`,
+        "Copy Command",
+        () => vscode.env.clipboard.writeText(command),
+      ]
+    : [
+        `Install the ${label} CLI and run "${command}" to ${action}, then try again.`,
+        `Get ${label} CLI`,
+        () => openAddress(cliPage),
+      ];
+}
+
+export async function showSignIn(host: Host) {
+  const [message, button, onSelect] = await getSignInStep(host, `sign in to ${host.label}`);
+  if ((await vscode.window.showInformationMessage(message, button)) === button) {
+    await onSelect();
+  }
+}
+
 /** Explains what went wrong, with the one step that fixes it. */
 export async function showProblem({ action, directory, error, name, retry }: Problem) {
   const kind = error instanceof GitError ? error.kind : "unknown";
@@ -27,8 +54,9 @@ export async function showProblem({ action, directory, error, name, retry }: Pro
     return;
   }
 
-  const isSignedIn = kind !== "auth" || (await getSession()) !== undefined;
-  const [message, button, onSelect] = getProblem();
+  const host = getHost(name);
+  const { label } = host;
+  const [message, button, onSelect] = await getProblem();
   const isEmpty = kind === "notFound" && !directory;
   const answer = isEmpty
     ? await vscode.window.showInformationMessage(escapeLinks(message), button)
@@ -39,20 +67,16 @@ export async function showProblem({ action, directory, error, name, retry }: Pro
     await onSelect();
   }
 
-  function getProblem(): [string, string, () => unknown] {
+  async function getProblem(): Promise<Step> {
     switch (kind) {
       case "auth":
-        if (!isSignedIn) {
-          return [
-            `Sign in to GitHub to ${action}.`,
-            "Sign In",
-            async () => (await getSession({ createIfNone: true })) && retry(),
-          ];
+        if (!(await getCredentials(host, getDomain(name)))) {
+          return getSignInStep(host, action);
         }
         return [
-          `GitHub didn't let your account ${action}. Check that you can edit ${name}.`,
-          "Sign In Again",
-          async () => (await getSession({ forceNewSession: true })) && retry(),
+          `${label} didn't let your account ${action}. Check that you can edit ${name}.`,
+          `Open on ${label}`,
+          () => openAddress(getWikiPage(name)),
         ];
       case "missing":
         return [
@@ -74,17 +98,17 @@ export async function showProblem({ action, directory, error, name, retry }: Pro
       case "notFound":
         if (directory) {
           return [
-            `GitHub can't find the wiki of ${name}. It may be gone, or your account can't see it.`,
-            "Open on GitHub",
+            `${label} can't find the wiki of ${name}. It may be gone, or your account can't see it.`,
+            `Open on ${label}`,
             () => openAddress(getWikiPage(name)),
           ];
         }
         return [
-          `${name} has no wiki pages yet. Create the first one on GitHub, then try again.`,
+          `${name} has no wiki pages yet. Create the first one on ${label}, then try again.`,
           "Create First Page",
           async () => {
             await openAddress(getWikiPage(name));
-            // GitHub only makes a wiki once it has a page, so continue here after that.
+            // The wiki only exists once it has a page, so continue here after that.
             const button = "Open Wiki";
             const next = `Saved the first page of ${name}? Then open its wiki.`;
             if ((await vscode.window.showInformationMessage(next, button)) === button) {
@@ -93,13 +117,13 @@ export async function showProblem({ action, directory, error, name, retry }: Pro
           },
         ];
       case "offline":
-        return ["Can't reach GitHub. Check your connection, then try again.", "Try Again", retry];
+        return [`Can't reach ${label}. Check your connection, then try again.`, "Try Again", retry];
       case "rejected":
-        return ["GitHub refused your changes. The log has the reason.", "Try Again", retry];
+        return [`${label} refused your changes. The log has the reason.`, "Try Again", retry];
       case "sameName":
         return [
-          `${error instanceof Error ? error.message : ""} Rename one on GitHub, then try again.`,
-          "Open on GitHub",
+          `${error instanceof Error ? error.message : ""} Rename one on ${label}, then try again.`,
+          `Open on ${label}`,
           () => openAddress(getWikiPage(name)),
         ];
       default: {

@@ -1,8 +1,9 @@
 import * as fs from "node:fs/promises";
 import * as vscode from "vscode";
+import { getDomains, getWikiRepos } from "../accounts";
 import { runGit } from "../git";
-import { getSession, getWikiRepos } from "../github";
-import { showProblem } from "../messages";
+import { github, gitlab, type Host } from "../hosts";
+import { showProblem, showSignIn } from "../messages";
 import { addWiki, getStoredWiki, getWikiDirectory, listWikis } from "../store";
 import { cloneWiki, getStatus, isWikiDownloaded, type RunGit } from "../wiki";
 import { getGitPath, useAccount } from "../workspace";
@@ -16,7 +17,7 @@ export type StoreContext = {
   storePath: string;
 };
 
-type Item = vscode.QuickPickItem & { action?: "retry" | "signIn"; name?: string };
+type Item = vscode.QuickPickItem & { action?: () => unknown; name?: string };
 
 const newWindowButton: vscode.QuickInputButton = {
   iconPath: new vscode.ThemeIcon("empty-window"),
@@ -30,13 +31,9 @@ export default async function openWiki(context: StoreContext) {
   }
 }
 
-/** Shows the wikis on this computer right away, while the ones on GitHub load. */
+/** Shows the wikis on this computer right away, while the ones from each host load. */
 async function chooseWiki({ log, storePath }: StoreContext) {
   const stored = await listWikis(storePath);
-  if (stored.length === 0 && !(await getSession({ createIfNone: true }))) {
-    return;
-  }
-
   const picker = vscode.window.createQuickPick<Item>();
   const local: Item[] = stored.map(({ name }) => ({
     buttons: [newWindowButton],
@@ -44,81 +41,100 @@ async function chooseWiki({ log, storePath }: StoreContext) {
     label: name,
     name,
   }));
-  if (local.length > 0) {
-    local.unshift({ kind: vscode.QuickPickItemKind.Separator, label: "On This Computer" });
-  }
-  picker.items = local;
+  const names = new Set(stored.map(({ name }) => name.toLowerCase()));
+  const sections = new Map<string, Item[]>([
+    ["On This Computer", local],
+    ["On GitHub", []],
+    ["On GitLab", []],
+  ]);
+  let isClosed = false;
+  const show = () => {
+    if (isClosed) {
+      return;
+    }
+    const [active] = picker.activeItems;
+    picker.items = [...sections].flatMap(([label, items]) =>
+      items.length > 0 ? [{ kind: vscode.QuickPickItemKind.Separator, label }, ...items] : [],
+    );
+    // Lists that load later must not move the selection, unless it is only on a step such as signing in.
+    if (active?.name) {
+      picker.activeItems = [active];
+    }
+  };
+  // What the user typed while the lists loaded would hide these.
+  const getAction = (label: string, icon: string, action: () => unknown, detail?: string): Item => ({
+    action,
+    alwaysShow: true,
+    detail,
+    iconPath: new vscode.ThemeIcon(icon),
+    label,
+  });
+
+  const signIn = (host: Host) => {
+    picker.hide();
+    return showSignIn(host);
+  };
+
+  const loadDomain = async (host: Host, domain: string) => {
+    const label = domain === host.domain ? host.label : domain;
+    const retry = () => load(() => loadDomain(host, domain));
+    const setItems = (items: Item[]) => sections.set(`On ${label}`, items);
+    try {
+      const repos = (await getWikiRepos(host, domain)).filter(({ name }) => !names.has(name.toLowerCase()));
+      setItems(
+        repos.length > 0
+          ? repos.map(({ description, isPrivate, name }) => ({
+              buttons: [newWindowButton],
+              detail: description || undefined,
+              iconPath: new vscode.ThemeIcon(isPrivate ? "lock" : "repo"),
+              label: name,
+              name,
+            }))
+          : [
+              getAction(
+                `No Other Repositories with a Wiki on ${label}`,
+                "refresh",
+                retry,
+                "Turn on the wiki in a repository's settings, then choose this to look again.",
+              ),
+            ],
+      );
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      log.warn(`Couldn't load the repositories: ${reason}`);
+      setItems([
+        /\b401\b/.test(reason)
+          ? getAction(`Sign In to ${label} Again`, "sign-in", () => signIn(host), "Your session has ended.")
+          : getAction(
+              `Try ${label} Again`,
+              "refresh",
+              retry,
+              `Couldn't load your repositories from ${label}. Check your connection.`,
+            ),
+      ]);
+    }
+    show();
+  };
+  const loadHost = async (host: Host) => {
+    const domains = await getDomains(host, (line) => log.warn(line));
+    if (domains.length === 0) {
+      sections.set(`On ${host.label}`, [getAction(`Sign In to ${host.label}`, "sign-in", () => signIn(host))]);
+      show();
+    }
+    await Promise.all(domains.map((domain) => loadDomain(host, domain)));
+  };
+  const load = async (work: () => Promise<unknown>) => {
+    picker.busy = true;
+    await work();
+    picker.busy = false;
+  };
+
   picker.keepScrollPosition = true;
   picker.matchOnDescription = true;
   picker.matchOnDetail = true;
   picker.placeholder = "Choose a repository to edit its wiki";
   picker.title = "Open Wiki";
-
-  let isClosed = false;
-  const showRemote = (remote: Item[]) => {
-    if (!isClosed) {
-      // What the user typed while the list loaded would hide these.
-      const items = remote.map((item) => ({ ...item, alwaysShow: item.action !== undefined }));
-      const [active] = picker.activeItems;
-      const separator = { kind: vscode.QuickPickItemKind.Separator, label: "On GitHub" };
-      picker.items = local.length > 0 ? [...local, separator, ...items] : items;
-      if (active) {
-        picker.activeItems = [active];
-      }
-    }
-  };
-  const load = async () => {
-    const session = await getSession();
-    if (!session) {
-      showRemote([{ action: "signIn", iconPath: new vscode.ThemeIcon("github"), label: "Sign In to GitHub" }]);
-      return;
-    }
-    picker.busy = true;
-    try {
-      const names = new Set(stored.map(({ name }) => name.toLowerCase()));
-      const repos = (await getWikiRepos(session.accessToken)).filter(
-        ({ full_name }) => !names.has(full_name.toLowerCase()),
-      );
-      showRemote(
-        repos.length > 0
-          ? repos.map((repo) => ({
-              buttons: [newWindowButton],
-              detail: repo.description ?? undefined,
-              iconPath: new vscode.ThemeIcon(repo.private ? "lock" : "repo"),
-              label: repo.full_name,
-              name: repo.full_name,
-            }))
-          : [
-              {
-                action: "retry",
-                detail: "Turn on Wikis in a repository's settings on GitHub, then choose this to look again.",
-                iconPath: new vscode.ThemeIcon("refresh"),
-                label: "No Other Repositories with a Wiki",
-              },
-            ],
-      );
-    } catch (error) {
-      log.warn(`Couldn't load the repositories: ${error instanceof Error ? error.message : error}`);
-      const isSignInProblem = (error as { status?: number }).status === 401;
-      showRemote([
-        isSignInProblem
-          ? {
-              action: "signIn",
-              detail: "Your GitHub session has ended.",
-              iconPath: new vscode.ThemeIcon("github"),
-              label: "Sign In to GitHub Again",
-            }
-          : {
-              action: "retry",
-              detail: "Couldn't load your repositories from GitHub. Check your connection.",
-              iconPath: new vscode.ThemeIcon("refresh"),
-              label: "Try Again",
-            },
-      ]);
-    } finally {
-      picker.busy = false;
-    }
-  };
+  show();
 
   return new Promise<{ name: string; newWindow: boolean } | undefined>((resolve) => {
     const finish = (choice?: { name: string; newWindow: boolean }) => {
@@ -132,19 +148,12 @@ async function chooseWiki({ log, storePath }: StoreContext) {
       const [item] = picker.selectedItems;
       if (item?.name) {
         finish({ name: item.name, newWindow: false });
-      } else if (item?.action === "retry") {
-        await load();
-      } else if (item?.action === "signIn") {
-        // Signing in shows its own dialog, which closes the picker.
-        const isAgain = item.label.endsWith("Again");
-        finish();
-        if (await getSession(isAgain ? { forceNewSession: true } : { createIfNone: true })) {
-          await vscode.commands.executeCommand("wikiman.openWiki");
-        }
+      } else if (item?.action) {
+        await item.action();
       }
     });
     picker.show();
-    void load();
+    void load(() => Promise.all([github, gitlab].map(loadHost)));
   });
 }
 
@@ -170,7 +179,7 @@ export async function openWikiByName(context: StoreContext, name: string, option
   } catch (error) {
     await showProblem({
       action: "download the wiki",
-      // A wiki that was here before had pages, so GitHub not finding it means something else.
+      // A wiki that was here before had pages, so the host not finding it means something else.
       directory: replace ? getWikiDirectory(storePath, name) : undefined,
       error,
       name,
@@ -195,7 +204,7 @@ async function downloadWiki(storePath: string, name: string, log: vscode.LogOutp
         storePath,
         name,
         (directory) =>
-          useAccount(log, (options) =>
+          useAccount(name, log, (options) =>
             cloneWiki(directory, name, { ...options, onProgress, signal: controller.signal }),
           ),
         replace,

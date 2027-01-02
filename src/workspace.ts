@@ -1,7 +1,8 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { getCredentials, getIdentity } from "./accounts";
 import { GitError, type GitOptions, runGit } from "./git";
-import { getSession } from "./github";
+import { getDomain, getHost } from "./hosts";
 import {
   type Change,
   getConflicts,
@@ -30,19 +31,22 @@ export async function getGitPath() {
   return [setting].flat().find(Boolean) ?? "git";
 }
 
-/** Runs work that reaches GitHub with the user's VS Code account, or with their own Git setup if that is refused. */
-export async function useAccount<T>(log: vscode.LogOutputChannel, work: (options: GitOptions) => Promise<T>) {
-  const session = await getSession();
+/** Runs work that reaches a wiki's host with the user's account there, or with their own Git setup if that is refused. */
+export async function useAccount<T>(
+  name: string,
+  log: vscode.LogOutputChannel,
+  work: (options: GitOptions) => Promise<T>,
+) {
+  const credentials = await getCredentials(getHost(name), getDomain(name));
   const options: GitOptions = { log: (line) => log.info(line), path: await getGitPath() };
   const email = await runGit(["config", "--get", "user.email"], options).catch(() => "");
-  if (session && !email.trim()) {
-    const { id, label } = session.account;
-    options.identity = { email: `${id}+${label}@users.noreply.github.com`, name: label };
+  if (credentials && !email.trim()) {
+    options.identity = await getIdentity(name).catch(() => undefined);
   }
   try {
-    return await work({ ...options, token: session?.accessToken });
+    return await work({ ...options, credentials });
   } catch (error) {
-    if (!session || !(error instanceof GitError) || error.kind !== "auth") {
+    if (!credentials || !(error instanceof GitError) || error.kind !== "auth") {
       throw error;
     }
     return work(options).catch(() => Promise.reject(error));
@@ -157,13 +161,13 @@ export class OpenWiki implements vscode.Disposable {
     }
   }
 
-  /** Runs work that reaches GitHub, after checking that it goes to the right wiki. */
+  /** Runs work that reaches the host, after checking that it goes to the right wiki. */
   async reach<T>(work: (git: RunGit) => Promise<T>) {
     if (!(await hasWikiRemote(this.git, this.name))) {
       throw new GitError("unknown", `error: The Git remote "origin" isn't the wiki of ${this.name}.`);
     }
     try {
-      const result = await useAccount(this.log, (options) =>
+      const result = await useAccount(this.name, this.log, (options) =>
         work((args, extra) => runGit(args, { directory: this.directory, ...options, ...extra })),
       );
       this.isOffline = false;
@@ -175,7 +179,7 @@ export class OpenWiki implements vscode.Disposable {
   }
 
   download<T>(work: (options: GitOptions) => Promise<T>) {
-    return useAccount(this.log, work);
+    return useAccount(this.name, this.log, work);
   }
 
   /** Brings in newer pages when the wiki opens. Problems only show up in the view. */

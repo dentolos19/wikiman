@@ -1,6 +1,7 @@
 import { rename } from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { getHost, getWikiPage } from "../hosts";
 import { count, openAddress, showProblem } from "../messages";
 import {
   checkPageTitle,
@@ -8,21 +9,23 @@ import {
   findRenamedLinks,
   getPageFile,
   getPageName,
+  getPagePath,
   getPageTitle,
   isHomePage,
   isSpecialPage,
 } from "../pages";
-import { type Change, discardChange, getWikiPage, stageRename } from "../wiki";
+import { type Change, discardChange, stageRename } from "../wiki";
 import type { OpenWiki } from "../workspace";
 
 /** Creates and opens a page, and returns its address unless the user cancels. */
 export async function newPage(wiki: OpenWiki, suggestion?: string) {
   const files = wiki.status?.files ?? [];
+  const { hasFolders, label } = getHost(wiki.name);
   const title = await vscode.window.showInputBox({
     placeHolder: "Getting Started",
-    prompt: "GitHub shows this as the page's title.",
+    prompt: `${label} shows this as the page's title.${hasFolders ? " Use a slash to put it in a folder." : ""}`,
     title: "New Page",
-    validateInput: (value) => (value ? checkPageTitle(value, files) : undefined),
+    validateInput: (value) => (value ? checkPageTitle(value, files, hasFolders) : undefined),
     value: suggestion,
   });
   if (!title?.trim()) {
@@ -45,12 +48,14 @@ export async function newPage(wiki: OpenWiki, suggestion?: string) {
 
 /** Finds the links to a page, leaving out pages that are too unusual to open as text. */
 async function findLinks(wiki: OpenWiki, file: string, newFile: string) {
+  const { hasFolders } = getHost(wiki.name);
   const pages = (wiki.status?.files ?? []).filter((page) => /\.(?:markdown|md|mdown|mkdn?)$/i.test(page));
   const found = await Promise.all(
     pages.map(async (page) => {
       try {
         const document = await vscode.workspace.openTextDocument(wiki.getUri(page));
-        return { document, links: findRenamedLinks(document.getText(), file, newFile, getWikiPage(wiki.name)) };
+        const source = hasFolders ? page : undefined;
+        return { document, links: findRenamedLinks(document.getText(), file, newFile, getWikiPage(wiki.name), source) };
       } catch {
         return undefined;
       }
@@ -64,9 +69,13 @@ async function findLinks(wiki: OpenWiki, file: string, newFile: string) {
 
 export async function renamePage(wiki: OpenWiki, file: string) {
   const title = getPageTitle(file);
-  const files = (wiki.status?.files ?? []).filter((other) => other !== file);
+  const { hasFolders, label } = getHost(wiki.name);
+  const folder = path.posix.dirname(file);
+  const files = (wiki.status?.files ?? []).filter(
+    (other) => other !== file && (!hasFolders || path.posix.dirname(other) === folder),
+  );
   const newTitle = await vscode.window.showInputBox({
-    prompt: "GitHub changes the page's address to match.",
+    prompt: `${label} changes the page's address to match.`,
     title: `Rename ${title}`,
     validateInput: (value) => checkPageTitle(value, files),
     value: title,
@@ -80,7 +89,7 @@ export async function renamePage(wiki: OpenWiki, file: string) {
   }
 
   // Keep the page's folder and format.
-  const newFile = path.posix.join(path.posix.dirname(file), name + path.extname(file));
+  const newFile = path.posix.join(folder, name + path.extname(file));
   const pages = await findLinks(wiki, file, newFile);
   const edit = new vscode.WorkspaceEdit();
   if (pages.length > 0) {
@@ -149,7 +158,7 @@ export async function deletePage(wiki: OpenWiki, file: string) {
     `Delete ${title}?`,
     {
       detail: [
-        kind === "new" ? "It was never published." : "GitHub keeps it until you publish.",
+        kind === "new" ? "It was never published." : `${getHost(wiki.name).label} keeps it until you publish.`,
         ...(pages.length > 0 ? [`${count(pages.length, "page")} ${pages.length === 1 ? "links" : "link"} to it.`] : []),
       ].join(" "),
       modal: true,
@@ -163,7 +172,7 @@ export async function deletePage(wiki: OpenWiki, file: string) {
   try {
     await vscode.workspace.fs.delete(uri, { useTrash: true });
   } catch {
-    // Remote computers have no trash. Pages without changes can still be restored from GitHub's version.
+    // Remote computers have no trash. Pages without changes can still be restored from the published version.
     const permanent = "Delete Permanently";
     const message = `Couldn't move ${title} to the trash.`;
     const detail = "Your changes to it will be lost.";
@@ -180,7 +189,7 @@ export async function discardPage(wiki: OpenWiki, change: Change) {
   if (change.kind !== "deleted") {
     const answer = await vscode.window.showWarningMessage(
       `Discard your changes to ${title}?`,
-      { detail: "It goes back to the version on GitHub, and this can't be undone.", modal: true },
+      { detail: `It goes back to the version on ${getHost(wiki.name).label}, and this can't be undone.`, modal: true },
       "Discard",
     );
     if (answer !== "Discard") {
@@ -205,10 +214,12 @@ export async function discardPage(wiki: OpenWiki, change: Change) {
   }
 }
 
-export async function openPageOnGitHub(wiki: OpenWiki, file: string) {
-  const page = getWikiPage(wiki.name);
-  // The sidebar and similar have no page of their own.
-  await openAddress(
-    isHomePage(file) || isSpecialPage(file) ? page : `${page}/${encodeURIComponent(getPageName(file))}`,
-  );
+export async function openPageOnline(wiki: OpenWiki, file: string) {
+  // On GitHub, the sidebar and similar have no page of their own.
+  const names = getHost(wiki.name).hasFolders
+    ? getPagePath(file).split("/")
+    : isHomePage(file) || isSpecialPage(file)
+      ? []
+      : [getPageName(file)];
+  await openAddress([getWikiPage(wiki.name), ...names.map(encodeURIComponent)].join("/"));
 }

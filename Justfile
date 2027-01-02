@@ -10,10 +10,11 @@ build *args="--sourcemap":
     bun x esbuild src/extension.ts --bundle --outfile=out/extension.js --format=cjs --platform=node --external:vscode {{ args }}
 
 install: package
-    code --install-extension wikiman.vsix
+    code --install-extension dist/wikiman.vsix
 
 package: (build "--minify")
-    bun x vsce pack --no-dependencies --out wikiman.vsix
+    mkdir -p dist
+    bun x vsce pack --no-dependencies --out dist/wikiman.vsix
 
 check:
     bun lint --fix && bun fmt && bun check --no-script

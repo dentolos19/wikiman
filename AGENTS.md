@@ -6,7 +6,7 @@ Wikiman is a Visual Studio Code extension that downloads a GitHub repository's w
 
 - `just start`: Builds the extension and opens it in a new VS Code window.
 - `just install`: Packages the extension and installs it in your own VS Code.
-- `just package`: Builds the extension and writes the publishable `wikiman.vsix`. The `App Build` workflow runs it and releases the file.
+- `just package`: Builds the extension and writes the publishable `dist/wikiman.vsix`. The `App Build` workflow runs it and releases the file.
 - `just check`: Lints, formats, and type checks.
 - `just test`: Runs every test. They use local Git repositories and need no VS Code.
 - `bun test tests/<name>.test.ts`: Runs one test file.

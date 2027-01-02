@@ -28,9 +28,9 @@ code --install-extension wikiman.vsix --force
 4. Publish the drafted file to the Marketplace. Signing in needs a Visual Studio Marketplace personal access token.
 
    ```sh
-   gh release download release/v<version> --pattern wikiman.vsix --clobber
+   gh release download release/v<version> --pattern wikiman.vsix --dir dist --clobber
    bun x vsce login dentolos19
-   bun x vsce publish --packagePath wikiman.vsix
+   bun x vsce publish --packagePath dist/wikiman.vsix
    ```
 
 5. Publish the draft on GitHub.

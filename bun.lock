@@ -10,7 +10,7 @@
       "devDependencies": {
         "@types/bun": "^1.5.0",
         "@types/node": "^25.9.13",
-        "@types/vscode": "^1.109.0",
+        "@types/vscode": "1.109.0",
         "@vscode/vsce": "^4.1.1",
         "esbuild": "^0.28.2",
       },

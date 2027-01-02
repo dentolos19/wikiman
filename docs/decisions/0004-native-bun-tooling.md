@@ -1,6 +1,6 @@
 # 0004. Native Bun Tooling
 
-- Status: Accepted
+- Status: Accepted, with `vscode:prepublish` and the ignore rules superseded by 0007
 - Date: 2026-12-23
 
 ## Context

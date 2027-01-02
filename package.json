@@ -5,6 +5,10 @@
   "description": "Edit GitHub wikis in your editor: open one, change its pages, and publish.",
   "version": "2.0.0",
   "icon": "public/icon.png",
+  "galleryBanner": {
+    "color": "#3f3f4c",
+    "theme": "dark"
+  },
   "main": "./out/extension.js",
   "repository": {
     "type": "git",
@@ -467,16 +471,13 @@
       }
     ]
   },
-  "scripts": {
-    "vscode:prepublish": "esbuild src/extension.ts --bundle --outfile=out/extension.js --format=cjs --platform=node --external:vscode --minify"
-  },
   "dependencies": {
     "octokit": "^3.2.2"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",
     "@types/node": "^25.9.13",
-    "@types/vscode": "^1.109.0",
+    "@types/vscode": "1.109.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2"
   },

@@ -6,11 +6,14 @@ setup:
 start: build
     code --extensionDevelopmentPath={{ quote(justfile_directory()) }}
 
-build:
-    bun run vscode:prepublish --sourcemap
+build *args="--sourcemap":
+    bun x esbuild src/extension.ts --bundle --outfile=out/extension.js --format=cjs --platform=node --external:vscode {{ args }}
 
-package:
-    bun x vsce pack --no-dependencies --out extension.vsix
+install: package
+    code --install-extension wikiman.vsix
+
+package: (build "--minify")
+    bun x vsce pack --no-dependencies --out wikiman.vsix
 
 check:
     bun lint --fix && bun fmt && bun check --no-script

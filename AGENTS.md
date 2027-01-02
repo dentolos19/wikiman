@@ -4,13 +4,13 @@ Wikiman is a Visual Studio Code extension that downloads a GitHub repository's w
 
 ## Commands
 
-- `just setup`: Install packages from the frozen lockfile.
-- `just start`: Build the extension and open it in an Extension Development Host with `code`.
-- `just build`: Bundle the extension into `out/extension.js` with a source map.
-- `just package`: Bundle the extension without a source map and package it as `extension.vsix` with vsce.
-- `just check`: Lint, format, and type check with Bun.
-- `just test`: Run the tests in `tests/`, which use local Git repositories and need no VS Code host.
-- `just secure`: Check for leaked secrets, vulnerable packages, and unsafe workflows and code. Needs Docker and uv.
+- `just start`: Builds the extension and opens it in a new VS Code window.
+- `just install`: Packages the extension and installs it in your own VS Code.
+- `just package`: Builds the extension and writes the publishable `wikiman.vsix`. The `App Build` workflow runs it and releases the file.
+- `just check`: Lints, formats, and type checks.
+- `just test`: Runs every test. They use local Git repositories and need no VS Code.
+- `bun test tests/<name>.test.ts`: Runs one test file.
+- `just secure`: Checks for leaked secrets, vulnerable packages, and unsafe workflows and code. Needs Docker and uv.
 
 ## Rules
 
@@ -21,6 +21,7 @@ Wikiman is a Visual Studio Code extension that downloads a GitHub repository's w
 - Order the steps that change a wiki so a window can close between any two of them. Download, replace, and delete whole folders by renaming them, and cover new steps in the tests that close the window. See [0006](docs/decisions/0006-wiki-recovery.md).
 - Never link to a command from a wiki's text. VS Code then asks the user to trust the wiki.
 - Keep code that imports `vscode` out of `src/git.ts`, `src/pages.ts`, `src/store.ts`, and `src/wiki.ts`, so `bun test` can load them.
+- Add every file that the published extension needs to `.vscodeignore`, which leaves out everything else. See [0007](docs/decisions/0007-extension-packaging.md).
 - Add an entry to `CHANGELOG.md` and bump `version` in `package.json` for each release.
 
 ## Documentation

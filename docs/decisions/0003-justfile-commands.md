@@ -1,6 +1,6 @@
 # 0003. Justfile Commands
 
-- Status: Accepted, with the linter superseded by 0004
+- Status: Accepted, with the linter superseded by 0004 and `vscode:prepublish` by 0007
 - Date: 2026-12-21
 
 ## Context

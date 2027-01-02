@@ -53,4 +53,4 @@ This opens the extension in a new VS Code window.
 
 ## License
 
-Licensed under the [MIT License](LICENSE). The icon is by [Freepik](https://flaticon.com/free-icon/wikipedia_326979).
+Licensed under the [MIT License](LICENSE).

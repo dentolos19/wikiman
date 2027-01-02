@@ -37,3 +37,6 @@ jobs:
 
       - name: Run Tests
         run: just test
+
+      - name: Package Extension
+        run: just package

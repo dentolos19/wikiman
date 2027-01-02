@@ -10,7 +10,7 @@ Wikiman has no webviews. Its interface is built entirely from native VS Code com
 - **Welcome Views**: One or two sentences and one button, also when a wiki can't be read.
 - **Status Bar**: One item, `Publish 3 Changes`, only while there is something to publish or something running.
 - **Commands**: Contributed under the `Wikiman` category with Title Case titles. Titles end in an ellipsis when they ask for more, such as `New Page...`. Commands that need a page or wiki stay out of the Command Palette.
-- **Quick Picks**: Wikis on this computer come first and work offline. Loading, signing in, and trying again happen inside the list, and stay visible whatever the user typed.
+- **Quick Picks**: Wikis on this computer come first and work offline. Each host has its own section. Loading, signing in, and trying again are items in it, and stay visible whatever the user typed.
 - **Input Boxes**: Check the value while the user types. The description for publishing is filled in, so <kbd>Enter</kbd> is enough.
 - **Notifications**: Only for the result of something the user started, with the next step as a button. Keep them under 60 characters unless they have a button, because VS Code cuts off the rest. Errors also offer `Show Log`.
 - **Dialogs**: Modal, only before something is lost or when the user has to pick a side. The button names the action, such as `Discard`.
@@ -19,7 +19,8 @@ Wikiman has no webviews. Its interface is built entirely from native VS Code com
 ## Writing
 
 - Say what happened, then what to do. Use sentences without exclamation marks.
-- Say `publish`, `page`, and `this computer`, and leave Git words, such as push and clone, to the log. `Commit`, `merge`, and `conflict` stay, because VS Code and GitHub show them too.
+- Say `publish`, `page`, and `this computer`, and leave Git words, such as push and clone, to the log. `Commit`, `merge`, and `conflict` stay, because VS Code and the websites show them too.
+- Call the website by its name, such as GitHub or GitLab, when the wiki is known, and write `published` or `online` when it is not.
 - Closing a dialog or an input box is a choice, so it needs no message.
 
 ## Branding

@@ -1,6 +1,6 @@
 # 0001. VS Code Extension
 
-- Status: Accepted, with the linter and development build superseded by 0004
+- Status: Accepted, with the linter and development build superseded by 0004, and Octokit by 0008
 - Date: 2026-11-28
 
 ## Context

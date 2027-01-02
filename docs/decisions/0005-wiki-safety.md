@@ -1,6 +1,6 @@
 # 0005. Wiki Safety
 
-- Status: Accepted
+- Status: Accepted, with the GitHub sign-in superseded by 0008
 - Date: 2026-12-23
 
 ## Context

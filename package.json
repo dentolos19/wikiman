@@ -3,7 +3,7 @@
   "displayName": "Wikiman",
   "publisher": "dentolos19",
   "description": "Edit GitHub and GitLab wikis in your editor: open one, change its pages, and publish.",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "icon": "public/icon.png",
   "galleryBanner": {
     "color": "#3f3f4c",
